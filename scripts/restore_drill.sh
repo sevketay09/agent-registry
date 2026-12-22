@@ -63,7 +63,7 @@ registry source docket init-db >/dev/null
 serve source
 BASE=/v1/agents/acme/claim-triage
 api POST /v1/agents '{"name":"claim-triage","tenant":"acme","owner_team":"hasar-operasyon","purpose":"Synthetic agent for the restore drill"}' >/dev/null
-MANIFEST=$(docker run --rm -i "$IMAGE" python -c 'import json,sys,yaml; print(json.dumps({"manifest": yaml.safe_load(sys.stdin)}))' <"$ROOT/examples/claim-triage.manifest.yaml")
+MANIFEST=$(docker run --rm -i "$IMAGE" python -c 'import json,sys,yaml; print(json.dumps({"manifest": yaml.safe_load(sys.stdin) | {"tenant": "acme"}}))' <"$ROOT/examples/claim-triage.manifest.yaml")
 api POST "$BASE/versions" "$MANIFEST" >/dev/null
 api POST "$BASE/versions/2.3.1:validate" "$(cat "$ROOT/examples/claim-triage.eval.json")" >/dev/null
 api POST "$BASE/versions/2.3.1:promote" '{"env":"prod"}' >/dev/null
