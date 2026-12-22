@@ -16,6 +16,7 @@ from agent_registry.signers import (
     HmacSigner,
     SignerError,
     get_grant_signer,
+    get_signer,
     grant_jwks,
 )
 
@@ -133,3 +134,15 @@ def test_get_grant_signer_falls_back_to_the_manifest_backend(tmp_path):
     )
 
     assert isinstance(get_grant_signer(settings), HmacSigner)
+
+
+def test_ed25519_backend_signs_manifests_with_the_grant_key(tmp_path):
+    private, _ = _keypair(tmp_path)
+    settings = Settings(
+        _env_file=None, signing_backend="ed25519", grant_signing_key_path=str(private)
+    )
+    signer = get_signer(settings)
+    assert isinstance(signer, Ed25519Signer)
+    signer.verify("payload", signer.sign("payload"))
+    with pytest.raises(SignerError):
+        get_signer(Settings(_env_file=None, signing_backend="ed25519"))

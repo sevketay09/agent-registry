@@ -32,8 +32,9 @@ class Settings(BaseSettings):
     # Rotasyon: aktif anahtar kimliği + kid -> anahtar eşlemesi (JSON).
     registry_signing_key_id: str = "default"
     registry_signing_keys: dict[str, str] = Field(default_factory=dict)
-    # "hmac" (varsayılan) veya "cosign"
-    signing_backend: Literal["hmac", "cosign"] = "hmac"
+    # "hmac" (varsayılan), "cosign" veya "ed25519" (grant anahtar çiftiyle; istemci yalnız
+    # public key taşır)
+    signing_backend: Literal["hmac", "cosign", "ed25519"] = "hmac"
     cosign_key_path: str | None = None
     cosign_pub_key_path: str | None = None
     cosign_password: str = ""
