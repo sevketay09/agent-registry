@@ -204,3 +204,31 @@ def failover_counts(tenant: str | None = None, hours: int = 24) -> dict[str, int
     with connection() as conn, conn.cursor() as cur:
         cur.execute(sql, params)
         return {f"{row['requested']}->{row['served']}": row["n"] for row in cur.fetchall()}
+
+
+def get_published_deployment(version_id: int, env: str, region: str) -> dict | None:
+    """Sürümün bu ortam/bölgedeki son yayını ve ondan sonra yayınlanan ilk ardılın zamanı.
+
+    Canary canlı sürümün ardılı sayılmaz; yalnız başka bir canary'nin yerine geçer.
+    """
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT d.status,
+                      (SELECT min(n.deployed_at) FROM deployment n
+                        WHERE n.agent_id = d.agent_id AND n.env = d.env AND n.region = d.region
+                          AND n.version_id <> d.version_id AND n.deployed_at > d.deployed_at
+                          AND (n.canary_weight = 0 OR d.canary_weight > 0)) AS superseded_at
+                 FROM deployment d
+                WHERE d.version_id = %s AND d.env = %s AND d.region = %s
+                  AND d.status <> 'failed'
+                ORDER BY d.deployed_at DESC, d.id DESC
+                LIMIT 1""",
+            (version_id, env, region),
+        )
+        return cur.fetchone()
+
+
+def was_published(version_id: int) -> bool:
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM deployment WHERE version_id = %s LIMIT 1", (version_id,))
+        return cur.fetchone() is not None

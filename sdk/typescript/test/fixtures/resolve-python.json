@@ -34,13 +34,14 @@
       ]
     },
     "human_gate": "tutar > 50.000 TL ise onay",
+    "package_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "sla": {
       "availability": 99.5,
       "fallback": "insan kuyrugu"
     }
   },
-  "manifest_hash": "sha256:7da34de83efd9bc9730c170cee4f0a53c712978facc09f1ae2154f1a0d54ca54",
-  "signature": "hmac-sha256:k1:4a04a9d975da04b71b3c52575f3df93b9c4a15f4e94bc69a08f818024731d6f8",
+  "manifest_hash": "sha256:428595ae3bf25cf0b8f8bd05f0b9473b8e37d352b57b2cc068d40df2c4de8d56",
+  "signature": "hmac-sha256:k1:81d2faf9eae2fc7713e827bd5254b33336acf9494365a9f3ca3c33aa353342a4",
   "expires_at": "2099-01-01T00:00:00+00:00",
   "grant": {
     "token": "eyJhZ2VudCI6ImNsYWltLXRyaWFnZSIsImF1ZGllbmNlIjpbImJyYW5jaF9hc3NpZ24iLCJjbGFpbV9yZWFkIiwicG9saWN5X2xvb2t1cCJdLCJlbnYiOiJwcm9kIiwiZXhwaXJlc19hdCI6IjIwOTktMDEtMDFUMDA6MDA6MDArMDA6MDAiLCJzY29wZXMiOlsiYnJhbmNoZXM6cmVhZCIsImJyYW5jaGVzOndyaXRlIiwiY2xhaW1zOnJlYWQiXSwidGVuYW50IjoiZGVuaXpiYW5rIiwidmVyc2lvbiI6IjIuMy4xIn0=.hmac-sha256:k1:e68d095d1ef48337b23fadb6e3f55975ef6e3f00b6ccbb898706d5ba11f3cb60",

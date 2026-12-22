@@ -50,6 +50,7 @@ MANIFEST = {
     },
     "human_gate": "tutar > 50.000 TL ise onay",
     "sla": {"availability": 99.5, "fallback": "insan kuyrugu"},
+    "package_digest": "sha256:" + "a" * 64,
     "retirement": None,  # exclude_none: kanonik JSON'da görünmemeli
 }
 

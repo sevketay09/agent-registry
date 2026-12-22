@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from .eval_attestation import EvalAttestationError, verify_attestation
 from .eval_result import EvalEvidenceError, parse_eval_result
+from .eval_subject import subject_problem
 from .manifest import AgentManifest
 from .signers import Signer
 
@@ -92,6 +93,9 @@ def run_gate(
     policy_problems: list[str] | None = None,
     policy_hash: str | None = None,
     policy_evaluated: bool = False,
+    require_eval_subject: bool = False,
+    carried_subject_hash: str | None = None,
+    version_hash: str | None = None,
 ) -> list[Check]:
     checks: list[Check] = []
 
@@ -135,6 +139,15 @@ def run_gate(
                     "; ".join(attestation_problems) or detail,
                 )
             )
+
+        # 2a — kanıt bu sürümün mü? Rollback kaynağın kanıtını taşır (carried_subject_hash).
+        if require_eval_subject or eval_result.get("subject") is not None:
+            problem = subject_problem(
+                eval_result,
+                (version_hash or m.sha256(), carried_subject_hash),
+                required=require_eval_subject and carried_subject_hash is None,
+            )
+            checks.append(Check("eval_subject", not problem, problem or "evidence matches version"))
 
         problems = []
         if eval_result.get("suite") != m.evals.suite:

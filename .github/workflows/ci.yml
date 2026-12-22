@@ -88,7 +88,7 @@ jobs:
         run: node --experimental-strip-types --test sdk/typescript/test/*.test.ts
 
       - name: Docker build
-        run: docker build -t agent-registry:ci .
+        run: docker build --build-context sdk=../agent-registry-sdk -t agent-registry:ci .
 
       - name: Docker image smoke test
         run: docker run --rm agent-registry:ci agent-registry --help

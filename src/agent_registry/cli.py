@@ -455,11 +455,16 @@ def cmd_deliver_archive(args) -> int:
         print("error: --worm-dir or --s3 (or WORM_S3_BUCKET) is required", file=sys.stderr)
         return 2
     if args.json:
-        print(json.dumps(receipts[0] if len(receipts) == 1 else receipts, ensure_ascii=False, sort_keys=True))
+        print(
+            json.dumps(
+                receipts[0] if len(receipts) == 1 else receipts, ensure_ascii=False, sort_keys=True
+            )
+        )
     else:
         for receipt in receipts:
-            print(f"delivered {receipt['file']} -> {receipt.get('delivery_dir') or receipt.get('bucket')} "
-                  f"(receipt {receipt['retention'] if 'retention' in receipt else receipt.get('mode')})")
+            target = receipt.get("delivery_dir") or receipt.get("bucket")
+            retention = receipt["retention"] if "retention" in receipt else receipt.get("mode")
+            print(f"delivered {receipt['file']} -> {target} (receipt {retention})")
     return 0
 
 
@@ -770,7 +775,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true", help="print the summary as JSON")
     s.set_defaults(func=cmd_verify_archive)
 
-    s = sub.add_parser("deliver-archive", help="verify an archive and deliver a read-only WORM bundle and/or S3 Object Lock")
+    s = sub.add_parser(
+        "deliver-archive",
+        help="verify an archive and deliver a read-only WORM bundle and/or S3 Object Lock",
+    )
     s.add_argument("archive", help="the .jsonl file written by archive-audit")
     s.add_argument("--worm-dir", default="", help="local write-once target directory")
     s.add_argument("--s3", action="store_true", help="also deliver to WORM_S3_* Object Lock bucket")

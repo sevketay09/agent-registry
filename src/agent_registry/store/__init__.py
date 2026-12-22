@@ -46,6 +46,7 @@ from .deployments import (
     get_active_deployment,
     get_canary_deployment,
     get_deployment,
+    get_published_deployment,
     insert_attestation,
     insert_deployment,
     list_deployments,
@@ -53,6 +54,7 @@ from .deployments import (
     stop_canary_deployments,
     stop_deployments,
     stop_env_deployments,
+    was_published,
 )
 from .freeze import (
     active_freezes,
@@ -113,6 +115,7 @@ from .versions import (
     insert_version,
     list_versions,
     referenced_artifacts,
+    set_carried_eval,
     set_eval_result,
     set_state,
 )
@@ -146,6 +149,7 @@ __all__ = [
     "expire_pending_promotions",
     "failover_counts",
     "get_active_deployment",
+    "get_published_deployment",
     "get_deployment",
     "get_active_version",
     "get_agent",
@@ -211,6 +215,7 @@ __all__ = [
     "resolve_counts",
     "retire_agent",
     "set_eval_result",
+    "set_carried_eval",
     "set_promotion_decision",
     "set_state",
     "stop_agent_deployments",
@@ -218,6 +223,7 @@ __all__ = [
     "set_deployment_status",
     "stop_deployments",
     "stop_env_deployments",
+    "was_published",
     "upsert_model",
     "upsert_team",
     "upsert_tool",

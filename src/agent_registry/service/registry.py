@@ -9,6 +9,7 @@ from ..config import get_settings
 from ..db import transaction
 from ..eval_attestation import EvalAttestationError, verify_attestation
 from ..eval_result import EvalEvidenceError, parse_eval_result
+from ..eval_subject import carried_subject, subject_problem
 from ..manifest import AgentManifest
 from ..signers import get_eval_signer
 from ..states import TransitionError, check_transition
@@ -139,14 +140,7 @@ def validate_version(
         version = _require_version(tenant, name, semver)
         manifest = AgentManifest.model_validate(version["manifest_json"])
         _check_eval_gates(manifest, eval_result)
-        if manifest.content_digest:
-            claimed = eval_result.get("package_digest")
-            if claimed != manifest.content_digest:
-                raise RegistryError(
-                    f"eval evidence package_digest {claimed!r} does not match manifest content_digest",
-                    status=422,
-                    code="eval_content_mismatch",
-                )
+        _check_eval_binding(tenant, version, manifest, eval_result)
         baseline = _baseline_eval(version["agent_id"], exclude_version_id=version["id"])
         if baseline:
             rate = float(eval_result["success_rate"])
@@ -226,6 +220,31 @@ def _check_eval_gates(manifest: AgentManifest, eval_result: dict) -> None:
             raise RegistryError(
                 f"required suite failed: {required}", status=422, code="eval_regression"
             )
+
+
+def _check_eval_binding(
+    tenant: str, version: dict, manifest: AgentManifest, eval_result: dict
+) -> None:
+    """Kanıt bu pakete ve bu sürüme mi ait?"""
+    subject = eval_result.get("subject")
+    digest = manifest.effective_package_digest
+    if digest:
+        claimed = eval_result.get("package_digest")
+        if claimed is None and isinstance(subject, dict):
+            claimed = subject.get("package_digest")
+        if claimed != digest:
+            raise RegistryError(
+                f"eval evidence package_digest {claimed!r} does not match manifest package_digest",
+                status=422,
+                code="eval_content_mismatch",
+            )
+    carried = carried_subject(version, eval_result)
+    required = carried is None and any(
+        policy["rules"].get("require_eval_subject") for policy in store.list_policies(tenant)
+    )
+    problem = subject_problem(eval_result, (version["manifest_hash"], carried), required=required)
+    if problem:
+        raise RegistryError(problem, status=422, code="eval_subject_mismatch")
 
 
 def eval_evidence(tenant: str, name: str, semver: str) -> dict:

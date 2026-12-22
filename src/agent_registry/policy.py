@@ -10,9 +10,13 @@ Kurallar (hepsi opsiyonel):
 - `max_data_scopes`: manifest en fazla bu kadar veri kapsamı isteyebilir
 - `min_success_rate`: eval başarı oranı en az bu değer olmalı
 - `require_attestation`: eval sonucu imzalı olmalı
+- `require_package_digest`: manifest `package_digest` taşımalı
+- `require_eval_subject`: eval sonucu `subject.manifest_hash` ile bu sürüme ait olduğunu söylemeli
 - `required_approvals_for_criticality`: kritikliğe göre zorunlu onay sayısı
 - `approvals_on_content_change`: yalnız içerik alanları değişen terfi onay beklemesin mi
   (varsayılan `true` — onay her zaman; `false` açık bir tercihtir)
+- `max_previous_version_resolve_hours`: `resolve?version=` ile eski bir sürüm, ardılı
+  yayınlandıktan sonra en fazla bu kadar saat çözülebilir (yazılmazsa 24; en sıkı politika kazanır)
 - `required_approver_roles`: değişen yetki alanına göre onaylayanın taşıması gereken roller
   (ör. `{"cloud_allowed": ["security", "compliance"]}`)
 
@@ -40,8 +44,13 @@ KNOWN_RULES = {
     "require_attestation",
     "required_approvals_for_criticality",
     "approvals_on_content_change",
+    "require_package_digest",
+    "require_eval_subject",
     "required_approver_roles",
+    "max_previous_version_resolve_hours",
 }
+
+DEFAULT_PREVIOUS_VERSION_RESOLVE_HOURS = 24
 
 # Bir sürümün "yetkisini" tanımlayan manifest alanları. Bunlardan biri değiştiyse terfi bir
 # yetki değişikliğidir ve insan onayı ister; yalnız öteki alanlar (amaç, eval, SLA, sürüm no)
@@ -94,6 +103,17 @@ def content_change_needs_approval(policies: list[dict]) -> bool:
     return any(value is True for value in values)
 
 
+def previous_version_resolve_hours(policies: list[dict]) -> float:
+    return min(
+        (
+            p["rules"]["max_previous_version_resolve_hours"]
+            for p in policies
+            if "max_previous_version_resolve_hours" in p["rules"]
+        ),
+        default=DEFAULT_PREVIOUS_VERSION_RESOLVE_HOURS,
+    )
+
+
 def required_roles_for_change(policies: list[dict], changed_fields: list[str]) -> list[str]:
     """Değişen alanlara göre onaylarda bulunması gereken roller (birleşim, sıralı)."""
     roles: set[str] = set()
@@ -138,6 +158,7 @@ def validate_rules(rules: Any) -> list[str]:
     _numbers("max_budget_usd_per_task", low=0)
     _numbers("max_latency_p95_ms", low=1)
     _numbers("max_data_scopes", low=0)
+    _numbers("max_previous_version_resolve_hours", low=0)
     _numbers("min_success_rate", low=0, high=1)
     for key in ("deny_tools", "allow_tools", "deny_models", "require_human_gate_for_criticality"):
         _string_list(key)
@@ -150,8 +171,9 @@ def validate_rules(rules: Any) -> list[str]:
         )
     ):
         problems.append("required_approvals_for_criticality must map criticality to an int >= 1")
-    if "require_attestation" in rules and not isinstance(rules["require_attestation"], bool):
-        problems.append("require_attestation must be a boolean")
+    for key in ("require_attestation", "require_package_digest", "require_eval_subject"):
+        if key in rules and not isinstance(rules[key], bool):
+            problems.append(f"{key} must be a boolean")
     if "approvals_on_content_change" in rules and not isinstance(
         rules["approvals_on_content_change"], bool
     ):
@@ -231,6 +253,9 @@ def evaluate(
         problems.append(
             f"{len(manifest.data_scopes)} data scopes exceed policy maximum {max_scopes}"
         )
+
+    if rules.get("require_package_digest") and not manifest.effective_package_digest:
+        problems.append("package_digest is required")
 
     min_rate = rules.get("min_success_rate")
     if min_rate is not None:

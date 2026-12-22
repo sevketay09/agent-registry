@@ -9,6 +9,7 @@ from .. import store
 from ..config import get_settings
 from ..db import transaction
 from ..grants import issue_grant
+from ..policy import previous_version_resolve_hours
 from ..signers import get_grant_signer, get_signer
 from .common import RegistryError
 
@@ -31,6 +32,47 @@ def region_chain(settings, region: str) -> list[str]:
     if settings.region_fallback and "default" not in chain:
         chain.append("default")
     return chain
+
+
+def _requested_version(
+    agent: dict, tenant: str, semver: str, env: str, chain: list[str]
+) -> tuple[dict, str, bool]:
+    """İstenen sürüm: (sürüm, servis eden bölge, canary mi). Uygun değilse reddeder."""
+    ref = f"{tenant}/{agent['name']}@{semver}"
+    version = store.get_version(agent["id"], semver)
+    deployment = None
+    if version:
+        if version["state"] in ("blocked", "retired"):
+            raise RegistryError(
+                f"{ref} is {version['state']}", status=403, code=f"version_{version['state']}"
+            )
+        for region in chain:
+            deployment = store.get_published_deployment(version["id"], env, region)
+            if deployment and deployment["status"] == "draining":
+                deployment = None
+            if deployment:
+                break
+    if not version or not deployment:
+        raise RegistryError(
+            f"{ref} was never published in {env}/{' or '.join(chain)}",
+            status=404,
+            code="version_not_deployed",
+            detail={"regions_tried": chain},
+        )
+    superseded_at = deployment["superseded_at"]
+    if deployment["status"] not in ("active", "canary"):
+        # Ardılı olmadan durdurulmuş yayın geri çekilmiştir; pencere açılmaz.
+        if not superseded_at:
+            raise RegistryError(f"{ref} was withdrawn", status=403, code="version_withdrawn")
+        hours = previous_version_resolve_hours(store.list_policies(tenant))
+        if datetime.now(UTC) - superseded_at > timedelta(hours=hours):
+            raise RegistryError(
+                f"{ref} was superseded more than {hours} hours ago",
+                status=403,
+                code="version_window_expired",
+                detail={"superseded_at": superseded_at.isoformat(), "max_hours": hours},
+            )
+    return version, region, deployment["status"] == "canary"
 
 
 def drain(
@@ -81,6 +123,7 @@ def resolve(
     source_ip: str | None = None,
     subject_type: str | None = None,
     subject: str | None = None,
+    requested_version: str | None = None,
 ) -> dict:
     agent = store.get_agent(tenant, name)
     if not agent:
@@ -120,40 +163,44 @@ def resolve(
 
     settings = get_settings()
     chain = region_chain(settings, region)
-    active = canary = None
-    served_region = None
-    for candidate in chain:
-        active = store.get_active_deployment(agent["id"], env, candidate)
-        canary = store.get_canary_deployment(agent["id"], env, candidate)
-        if active or canary:
-            served_region = candidate
-            break
-    fallback = served_region is not None and served_region != region
-
-    version = active
-    if not version:
-        raise RegistryError(
-            f"no active version of {tenant}/{name} in {env}/{' or '.join(chain)}",
-            status=404,
-            code="no_active_deployment",
-            detail={"regions_tried": chain},
-        )
-
     is_canary = False
-    if (
-        canary
-        and routing_key
-        and _pick_canary(
-            routing_key,
-            tenant,
-            name,
-            env,
-            served_region or region,
-            int(canary.get("canary_weight") or 0),
+    if requested_version is not None:
+        version, served_region, is_canary = _requested_version(
+            agent, tenant, requested_version, env, chain
         )
-    ):
-        version = canary
-        is_canary = True
+    else:
+        active = canary = None
+        served_region = None
+        for candidate in chain:
+            active = store.get_active_deployment(agent["id"], env, candidate)
+            canary = store.get_canary_deployment(agent["id"], env, candidate)
+            if active or canary:
+                served_region = candidate
+                break
+        if not active:
+            raise RegistryError(
+                f"no active version of {tenant}/{name} in {env}/{' or '.join(chain)}",
+                status=404,
+                code="no_active_deployment",
+                detail={"regions_tried": chain},
+            )
+        version = active
+
+        if (
+            canary
+            and routing_key
+            and _pick_canary(
+                routing_key,
+                tenant,
+                name,
+                env,
+                served_region or region,
+                int(canary.get("canary_weight") or 0),
+            )
+        ):
+            version = canary
+            is_canary = True
+    fallback = served_region is not None and served_region != region
 
     signer = get_signer(settings)
     now = datetime.now(UTC)
@@ -196,6 +243,7 @@ def resolve(
             "fallback": fallback,
             "region_chain": chain,
             **({"subject_type": subject_type, "subject": subject} if subject else {}),
+            **({"requested_version": requested_version} if requested_version else {}),
         },
         source_ip=source_ip,
     )

@@ -33,7 +33,7 @@ jobs:
           context: .
           push: true
           build-args: |
-            SDK_REF=refs/tags/v0.2.0
+            SDK_REF=refs/tags/v0.3.0
           tags: |
             ghcr.io/${{ github.repository }}:${{ steps.v.outputs.version }}
             ghcr.io/${{ github.repository }}:latest

@@ -47,6 +47,9 @@ The contract is pinned by a fixture the Python SDK generates
 (`test/fixtures/resolve-python.json`, produced by `scripts/emit_resolve_fixture.py` in the server
 repository). One side regenerates it, both sides verify it.
 
+`resolved.manifest.package_digest` is typed and covered by the manifest hash, so a swapped digest
+fails verification.
+
 ## API
 
 - `new AgentRegistryClient({baseUrl, apiKey, signingKey, tenant, region?})` — `resolve(name, {env?, region?, routingKey?})`.

@@ -106,7 +106,9 @@ def test_worm_delivery_creates_read_only_bundle_with_receipt(client, tmp_path, c
 def test_worm_s3_object_lock_delivery(client, tmp_path, capsys):
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
     from agent_registry.archive import deliver_worm_s3
+
     out = tmp_path / "audit.jsonl"
     _archived(client, out)
     captured = []
@@ -115,7 +117,13 @@ def test_worm_s3_object_lock_delivery(client, tmp_path, capsys):
         def do_PUT(self):
             length = int(self.headers.get("content-length", "0"))
             body = self.rfile.read(length)
-            captured.append({"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
+            captured.append(
+                {
+                    "path": self.path,
+                    "headers": {k.lower(): v for k, v in self.headers.items()},
+                    "body": body,
+                }
+            )
             self.send_response(200)
             self.send_header("x-amz-version-id", f"v{len(captured)}")
             self.end_headers()
@@ -127,13 +135,23 @@ def test_worm_s3_object_lock_delivery(client, tmp_path, capsys):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        receipt = deliver_worm_s3(out, endpoint=f"http://127.0.0.1:{server.server_port}", bucket="docket-worm",
-                                  access_key="AKIAEXAMPLE", secret_key="secret", region="eu-central-1",
-                                  retention_days=30, prefix="audit")
+        receipt = deliver_worm_s3(
+            out,
+            endpoint=f"http://127.0.0.1:{server.server_port}",
+            bucket="docket-worm",
+            access_key="AKIAEXAMPLE",
+            secret_key="secret",
+            region="eu-central-1",
+            retention_days=30,
+            prefix="audit",
+        )
     finally:
         server.shutdown()
     assert len(captured) == 3 and receipt["mode"] == "s3-object-lock-compliance"
-    assert receipt["delivery_dir"].startswith("s3://docket-worm/audit/") and len(receipt["uploads"]) == 3
+    assert (
+        receipt["delivery_dir"].startswith("s3://docket-worm/audit/")
+        and len(receipt["uploads"]) == 3
+    )
     for req in captured:
         headers = req["headers"]
         assert req["path"].startswith("/docket-worm/audit/")
@@ -144,7 +162,10 @@ def test_worm_s3_object_lock_delivery(client, tmp_path, capsys):
     assert captured[-1]["path"].endswith("/receipt.json")
 
 
-@pytest.mark.skipif(not os.environ.get("WORM_S3_ENDPOINT"), reason="set WORM_S3_* to run against a real Object Lock bucket (see ops/worm-s3)")
+@pytest.mark.skipif(
+    not os.environ.get("WORM_S3_ENDPOINT"),
+    reason="set WORM_S3_* to run against a real Object Lock bucket (see ops/worm-s3)",
+)
 def test_real_s3_object_lock_delivery(client, tmp_path, capsys):
     out = tmp_path / "audit.jsonl"
     _archived(client, out)

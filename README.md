@@ -321,7 +321,8 @@ RESULT: FAIL
 Rules: `require_human_gate_for_criticality`, `max_budget_usd_per_task`, `max_latency_p95_ms`,
 `deny_tools`, `allow_tools`, `deny_models`, `max_data_scopes`, `min_success_rate`,
 `require_attestation`, `required_approvals_for_criticality`,
-`approvals_on_content_change`, `required_approver_roles`.
+`approvals_on_content_change`, `required_approver_roles`, `require_package_digest`,
+`require_eval_subject`, `max_previous_version_resolve_hours`.
 
 - **A typo cannot become a silent no-op.** `max_budget_usd_per_taskk` is refused at write time
   (`422 invalid_policy`, listing the known rules) and by the CI gate (exit 2), because a rule that
@@ -491,6 +492,18 @@ approvers may present `publisher`, `security` or `compliance` keys, their roles 
 approval, and until both the count and the roles are satisfied the promotion stays pending with
 `missing_roles` in the response.
 
+**Binding evidence to a version.** Eval evidence may carry `subject.manifest_hash` (written by
+`docket-evalkit run --subject-manifest`); a subject naming another manifest is always refused, and
+`require_eval_subject` also refuses evidence without one. A rollback keeps the source version's
+hash and records it in the audit log. `require_package_digest` refuses publication without
+`package_digest`.
+
+**Renewing a grant for an older version.** `resolve?version=` serves a version that was published in
+that environment, unless it is blocked, retired or frozen, for at most
+`max_previous_version_resolve_hours` (default 24; `0` allows the live version only) after its
+successor was published. A version withdrawn without a successor, or in a drained region, is
+refused.
+
 ### Endpoints
 
 ```
@@ -508,7 +521,7 @@ POST /v1/agents/{tenant}/{name}/versions/{semver}:retire
 POST /v1/agents/{tenant}/{name}/versions/{semver}:block   refuse a bad version outright
 POST /v1/promotions/{promotion_id}/approve     second-actor approval (four-eyes)
 POST /v1/agents/{tenant}/{name}:retire         retire the whole agent
-GET  /v1/agents/{tenant}/{name}/resolve?env=&region=&routing_key=&subject_type=&subject=  signed resolve
+GET  /v1/agents/{tenant}/{name}/resolve?env=&region=&routing_key=&subject_type=&subject=&version=  signed resolve
 POST /v1/agents/{tenant}/{name}/attest         runtime reports the version it loaded (+ subject_type, subject)
 POST /v1/agents/{tenant}/{name}/deployments/{env}/{region}:drain  stop routing to a region
 GET  /v1/agents?tenant=&owner=&stale=&limit=&offset=  inventory (agents + total)

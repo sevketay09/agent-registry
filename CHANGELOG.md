@@ -4,6 +4,17 @@
 and the repository remain the normal way to run it. Versions here track the API contract the SDKs are
 pinned to.
 
+## Unreleased
+
+- `resolve?version=` issues a grant for an earlier published version. Blocked, retired, withdrawn
+  and frozen ones are refused; a superseded one for `max_previous_version_resolve_hours` (default 24).
+- Policy rules `require_package_digest` and `require_eval_subject` (both off by default). Evidence
+  whose `subject.manifest_hash` names another manifest is always refused.
+- Rollback accepts the source version's `manifest_hash` for the carried evidence and audits it
+  (migration 029).
+- TypeScript client: typed `manifest.package_digest`.
+- Needs `docket-sdk` 0.3. Local image build: `docker build --build-context sdk=../agent-registry-sdk .`
+
 ## 0.10.2
 
 Documentation-only release; no runtime change. Published so the wheel metadata (which carries

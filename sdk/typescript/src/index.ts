@@ -23,13 +23,21 @@ export interface GrantClaims {
   expires_at: string;
 }
 
+/** The signed manifest. Only the fields a runtime reads by name are typed. */
+export interface AgentManifest extends Record<string, unknown> {
+  /** `sha256:<64 hex>` of the agent package; part of the manifest hash when present. */
+  package_digest?: string;
+  /** @deprecated old name of `package_digest`; equal to it when both are set. */
+  content_digest?: string;
+}
+
 export interface ResolveEnvelope {
   agent: string;
   tenant: string;
   version: string;
   env: string;
   region?: string;
-  manifest: Record<string, unknown>;
+  manifest: AgentManifest;
   manifest_hash: string;
   signature: string;
   expires_at: string;
@@ -37,7 +45,7 @@ export interface ResolveEnvelope {
 }
 
 export interface ResolvedAgent extends ResolveEnvelope {
-  manifest: Record<string, unknown>;
+  manifest: AgentManifest;
 }
 
 export interface ExpectedIdentity {

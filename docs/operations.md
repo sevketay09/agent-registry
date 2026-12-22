@@ -78,6 +78,10 @@ The database is the whole system; the artifact store holds the eval bodies their
   restore into a scratch database monthly — an untested dump is a rumour.
 - **Artifacts:** versioned bucket with object lock if your provider offers it. Losing an artifact makes
   the corresponding eval evidence unreadable, which makes a past promotion unexplainable.
+- **Restore drill:** `scripts/restore_drill.sh` dumps one PostgreSQL container, restores into a
+  second one, compares row counts and the audit ledger, and prints the measured time. Measured on a
+  developer laptop with 100 005 audit rows (640 KB dump): dump 0.3 s, restore into an empty server
+  2.2 s, 5.2 s until `resolve` answered. Measure again with production volume.
 - **Keys:** the signing key is not in the backup on purpose. Losing it means re-signing resolves, not
   restoring from a dump. Keep it in the secret manager, with a documented rotation.
 

@@ -33,6 +33,7 @@ def resolve(
     routing_key: str | None = Query(default=None),
     subject_type: SubjectType | None = Query(default=None),  # noqa: B008
     subject: str | None = Query(default=None, min_length=1, max_length=200),  # noqa: B008
+    version: str | None = Query(default=None, min_length=1, max_length=50),  # noqa: B008
 ):
     require_role(principal, "runtime", "publisher")
     require_tenant(principal, tenant)
@@ -57,6 +58,7 @@ def resolve(
         actor=principal.actor,
         subject_type=subject_type,
         subject=subject,
+        requested_version=version,
     )
 
 
@@ -98,7 +100,12 @@ def create_runtime_approval(body: RuntimeApprovalIn, principal: PrincipalDep):
         action="runtime_approval.request",
         object_type="runtime_approval",
         object_id=f"{body.tenant}/runtime_approval/{row['id']}",
-        detail={"tenant": body.tenant, "trace_id": body.trace_id, "tool": body.tool, "args_digest": body.args_digest},
+        detail={
+            "tenant": body.tenant,
+            "trace_id": body.trace_id,
+            "tool": body.tool,
+            "args_digest": body.args_digest,
+        },
     )
     return row
 
@@ -108,7 +115,11 @@ def get_runtime_approval(approval_id: int, principal: PrincipalDep):
     require_role(principal, "runtime", "publisher", "security", "compliance")
     row = runtime_approvals.get(approval_id)
     if row is None:
-        raise service.RegistryError(f"runtime approval {approval_id} does not exist", status=404, code="runtime_approval_not_found")
+        raise service.RegistryError(
+            f"runtime approval {approval_id} does not exist",
+            status=404,
+            code="runtime_approval_not_found",
+        )
     require_tenant(principal, row["tenant"])
     return row
 
@@ -119,9 +130,15 @@ def decide_runtime_approval(approval_id: int, body: RuntimeDecisionIn, principal
     require_role(principal, "publisher", "security", "compliance")
     row = runtime_approvals.get(approval_id)
     if row is None:
-        raise service.RegistryError(f"runtime approval {approval_id} does not exist", status=404, code="runtime_approval_not_found")
+        raise service.RegistryError(
+            f"runtime approval {approval_id} does not exist",
+            status=404,
+            code="runtime_approval_not_found",
+        )
     require_tenant(principal, row["tenant"])
-    decided = runtime_approvals.decide(approval_id=approval_id, actor=principal.actor, decision=body.decision, reason=body.reason)
+    decided = runtime_approvals.decide(
+        approval_id=approval_id, actor=principal.actor, decision=body.decision, reason=body.reason
+    )
     if decided is None:
         raise service.RegistryError(
             f"runtime approval {approval_id} is not pending or has expired",
@@ -133,7 +150,12 @@ def decide_runtime_approval(approval_id: int, body: RuntimeDecisionIn, principal
         action=f"runtime_approval.{body.decision}",
         object_type="runtime_approval",
         object_id=f"{row['tenant']}/runtime_approval/{approval_id}",
-        detail={"tenant": row["tenant"], "trace_id": row["trace_id"], "tool": row["tool"], "reason": body.reason},
+        detail={
+            "tenant": row["tenant"],
+            "trace_id": row["trace_id"],
+            "tool": row["tool"],
+            "reason": body.reason,
+        },
     )
     return decided
 
@@ -161,7 +183,12 @@ def consume_runtime_approval(approval_id: int, body: RuntimeConsumeIn, principal
         action="runtime_approval.consume",
         object_type="runtime_approval",
         object_id=f"{body.tenant}/runtime_approval/{approval_id}",
-        detail={"tenant": body.tenant, "trace_id": body.trace_id, "tool": body.tool, "args_digest": body.args_digest},
+        detail={
+            "tenant": body.tenant,
+            "trace_id": body.trace_id,
+            "tool": body.tool,
+            "args_digest": body.args_digest,
+        },
     )
     return row
 

@@ -1,6 +1,9 @@
 services:
   app:
-    build: .
+    build:
+      context: .
+      additional_contexts:
+        sdk: ../agent-registry-sdk
     container_name: agent-registry-app
     depends_on:
       db:

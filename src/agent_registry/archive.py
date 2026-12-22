@@ -162,8 +162,10 @@ def verify_archive(
     }
 
 
-def deliver_worm(jsonl_path: str | Path, worm_dir: str | Path, *, delivered_at: str | None = None) -> dict[str, Any]:
-    """Verify the archive and deliver a read-only WORM bundle + receipt to a write-once directory."""
+def deliver_worm(
+    jsonl_path: str | Path, worm_dir: str | Path, *, delivered_at: str | None = None
+) -> dict[str, Any]:
+    """Verify the archive; deliver a read-only bundle and receipt to a write-once directory."""
     summary = verify_archive(jsonl_path)
     src = Path(jsonl_path)
     man = manifest_path(src)
@@ -183,7 +185,10 @@ def deliver_worm(jsonl_path: str | Path, worm_dir: str | Path, *, delivered_at: 
         "manifest_sha256": "sha256:" + hashlib.sha256(man.read_bytes()).hexdigest(),
         "root_hash": summary["root_hash"],
         "tree_size": summary["tree_size"],
-        "retention": "write-once (read-only files, 0555 directory; ship to S3 Object Lock/NetApp SnapLock for external WORM)",
+        "retention": (
+            "write-once (read-only files, 0555 directory; "
+            "ship to S3 Object Lock/NetApp SnapLock for external WORM)"
+        ),
     }
     receipt_path = dest / "receipt.json"
     receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -197,44 +202,84 @@ def _hmac(key: bytes, msg: str) -> bytes:
     return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
 
 
-def _sigv4_put_headers(url: str, payload: bytes, region: str, access_key: str, secret_key: str,
-                        extra: dict[str, str]) -> dict[str, str]:
+def _sigv4_put_headers(
+    url: str, payload: bytes, region: str, access_key: str, secret_key: str, extra: dict[str, str]
+) -> dict[str, str]:
     """AWS Signature Version 4 headers for an S3 path-style PUT (stdlib only)."""
     parsed = urllib.parse.urlparse(url)
     now = datetime.now(UTC)
     amz_date = now.strftime("%Y%m%dT%H%M%SZ")
     date_stamp = now.strftime("%Y%m%d")
     payload_hash = hashlib.sha256(payload).hexdigest()
-    headers = {"host": parsed.netloc, "x-amz-date": amz_date, "x-amz-content-sha256": payload_hash, **extra}
+    headers = {
+        "host": parsed.netloc,
+        "x-amz-date": amz_date,
+        "x-amz-content-sha256": payload_hash,
+        **extra,
+    }
     lowered = {k.lower(): str(v).strip() for k, v in headers.items()}
     signed_headers = ";".join(sorted(lowered))
     canonical_headers = "".join(f"{k}:{lowered[k]}\n" for k in sorted(lowered))
     canonical_uri = urllib.parse.quote(parsed.path or "/", safe="/~")
-    canonical_request = "\n".join(["PUT", canonical_uri, parsed.query, canonical_headers, signed_headers, payload_hash])
+    canonical_request = "\n".join(
+        ["PUT", canonical_uri, parsed.query, canonical_headers, signed_headers, payload_hash]
+    )
     scope = f"{date_stamp}/{region}/s3/aws4_request"
-    string_to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope,
-                                hashlib.sha256(canonical_request.encode("utf-8")).hexdigest()])
-    signing_key = _hmac(_hmac(_hmac(_hmac(("AWS4" + secret_key).encode("utf-8"), date_stamp), region), "s3"), "aws4_request")
+    string_to_sign = "\n".join(
+        [
+            "AWS4-HMAC-SHA256",
+            amz_date,
+            scope,
+            hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+        ]
+    )
+    signing_key = _hmac(
+        _hmac(_hmac(_hmac(("AWS4" + secret_key).encode("utf-8"), date_stamp), region), "s3"),
+        "aws4_request",
+    )
     signature = hmac.new(signing_key, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
-    headers["Authorization"] = (f"AWS4-HMAC-SHA256 Credential={access_key}/{scope}, "
-                                f"SignedHeaders={signed_headers}, Signature={signature}")
+    headers["Authorization"] = (
+        f"AWS4-HMAC-SHA256 Credential={access_key}/{scope}, "
+        f"SignedHeaders={signed_headers}, Signature={signature}"
+    )
     return {k: v for k, v in headers.items()}
 
 
-def _s3_put(endpoint: str, bucket: str, key: str, payload: bytes, *, region: str,
-            access_key: str, secret_key: str, retain_until: str, content_type: str) -> dict[str, Any]:
+def _s3_put(
+    endpoint: str,
+    bucket: str,
+    key: str,
+    payload: bytes,
+    *,
+    region: str,
+    access_key: str,
+    secret_key: str,
+    retain_until: str,
+    content_type: str,
+) -> dict[str, Any]:
     url = f"{endpoint.rstrip('/')}/{bucket}/{key.lstrip('/')}"
-    headers = _sigv4_put_headers(url, payload, region, access_key, secret_key, {
-        "content-type": content_type,
-        "x-amz-object-lock-mode": "COMPLIANCE",
-        "x-amz-object-lock-retain-until-date": retain_until,
-        "x-amz-meta-sha256": "sha256:" + hashlib.sha256(payload).hexdigest(),
-    })
+    headers = _sigv4_put_headers(
+        url,
+        payload,
+        region,
+        access_key,
+        secret_key,
+        {
+            "content-type": content_type,
+            "x-amz-object-lock-mode": "COMPLIANCE",
+            "x-amz-object-lock-retain-until-date": retain_until,
+            "x-amz-meta-sha256": "sha256:" + hashlib.sha256(payload).hexdigest(),
+        },
+    )
     req = urllib.request.Request(url, data=payload, headers=headers, method="PUT")
     try:
         with urllib.request.urlopen(req, timeout=30) as res:  # noqa: S310 - configured endpoint
-            return {"key": key, "status": res.status, "version_id": res.headers.get("x-amz-version-id"),
-                    "sha256": headers["x-amz-meta-sha256"]}
+            return {
+                "key": key,
+                "status": res.status,
+                "version_id": res.headers.get("x-amz-version-id"),
+                "sha256": headers["x-amz-meta-sha256"],
+            }
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", "replace")[:300]
         raise ArchiveError(f"S3 Object Lock PUT failed for {key}: HTTP {exc.code} {body}") from exc
@@ -242,10 +287,18 @@ def _s3_put(endpoint: str, bucket: str, key: str, payload: bytes, *, region: str
         raise ArchiveError(f"S3 endpoint unreachable: {exc}") from exc
 
 
-def deliver_worm_s3(jsonl_path: str | Path, *, endpoint: str | None = None, bucket: str | None = None,
-                     access_key: str | None = None, secret_key: str | None = None,
-                     region: str | None = None, retention_days: int | None = None,
-                     prefix: str | None = None, delivered_at: str | None = None) -> dict[str, Any]:
+def deliver_worm_s3(
+    jsonl_path: str | Path,
+    *,
+    endpoint: str | None = None,
+    bucket: str | None = None,
+    access_key: str | None = None,
+    secret_key: str | None = None,
+    region: str | None = None,
+    retention_days: int | None = None,
+    prefix: str | None = None,
+    delivered_at: str | None = None,
+) -> dict[str, Any]:
     """Deliver the verified archive to an S3-compatible bucket with Object Lock (COMPLIANCE)."""
     endpoint = endpoint or os.environ.get("WORM_S3_ENDPOINT", "")
     bucket = bucket or os.environ.get("WORM_S3_BUCKET", "")
@@ -253,7 +306,9 @@ def deliver_worm_s3(jsonl_path: str | Path, *, endpoint: str | None = None, buck
     secret_key = secret_key or os.environ.get("WORM_S3_SECRET_KEY", "")
     region = region or os.environ.get("WORM_S3_REGION", "us-east-1")
     retention_days = int(retention_days or os.environ.get("WORM_RETENTION_DAYS", "3650"))
-    prefix = (prefix if prefix is not None else os.environ.get("WORM_S3_PREFIX", "docket-archive/")).strip("/")
+    prefix = (
+        prefix if prefix is not None else os.environ.get("WORM_S3_PREFIX", "docket-archive/")
+    ).strip("/")
     if not all([endpoint, bucket, access_key, secret_key]):
         raise ArchiveError("WORM S3 delivery needs endpoint, bucket, access key and secret key")
     summary = verify_archive(jsonl_path)
@@ -263,14 +318,36 @@ def deliver_worm_s3(jsonl_path: str | Path, *, endpoint: str | None = None, buck
     stamp = datetime.fromisoformat(ts).strftime("%Y%m%dT%H%M%SZ")
     digest = hashlib.sha256(src.read_bytes()).hexdigest()
     root_key = f"{prefix}/{stamp}-{digest[:8]}" if prefix else f"{stamp}-{digest[:8]}"
-    retain_until = (datetime.now(UTC) + timedelta(days=retention_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    retain_until = (datetime.now(UTC) + timedelta(days=retention_days)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
     uploads: list[dict[str, Any]] = []
-    uploads.append(_s3_put(endpoint, bucket, f"{root_key}/{src.name}", src.read_bytes(), region=region,
-                           access_key=access_key, secret_key=secret_key, retain_until=retain_until,
-                           content_type="application/x-ndjson"))
-    uploads.append(_s3_put(endpoint, bucket, f"{root_key}/{man.name}", man.read_bytes(), region=region,
-                           access_key=access_key, secret_key=secret_key, retain_until=retain_until,
-                           content_type="application/json"))
+    uploads.append(
+        _s3_put(
+            endpoint,
+            bucket,
+            f"{root_key}/{src.name}",
+            src.read_bytes(),
+            region=region,
+            access_key=access_key,
+            secret_key=secret_key,
+            retain_until=retain_until,
+            content_type="application/x-ndjson",
+        )
+    )
+    uploads.append(
+        _s3_put(
+            endpoint,
+            bucket,
+            f"{root_key}/{man.name}",
+            man.read_bytes(),
+            region=region,
+            access_key=access_key,
+            secret_key=secret_key,
+            retain_until=retain_until,
+            content_type="application/json",
+        )
+    )
     receipt = {
         "format": "docket-worm-receipt/1",
         "mode": "s3-object-lock-compliance",
@@ -289,7 +366,21 @@ def deliver_worm_s3(jsonl_path: str | Path, *, endpoint: str | None = None, buck
         "uploads": uploads,
     }
     receipt_payload = (json.dumps(receipt, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    uploads.append(_s3_put(endpoint, bucket, f"{root_key}/receipt.json", receipt_payload, region=region,
-                           access_key=access_key, secret_key=secret_key, retain_until=retain_until,
-                           content_type="application/json"))
-    return {"delivery_dir": f"s3://{bucket}/{root_key}/", "receipt": f"s3://{bucket}/{root_key}/receipt.json", **receipt}
+    uploads.append(
+        _s3_put(
+            endpoint,
+            bucket,
+            f"{root_key}/receipt.json",
+            receipt_payload,
+            region=region,
+            access_key=access_key,
+            secret_key=secret_key,
+            retain_until=retain_until,
+            content_type="application/json",
+        )
+    )
+    return {
+        "delivery_dir": f"s3://{bucket}/{root_key}/",
+        "receipt": f"s3://{bucket}/{root_key}/receipt.json",
+        **receipt,
+    }

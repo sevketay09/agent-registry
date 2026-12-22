@@ -68,3 +68,11 @@ test("both paths agree when no whole-number float is present", () => {
   assert.equal(manifestHashFromText(jsText), manifestHash(payload.manifest));
   assert.equal(canonicalJsonFromText('{"b":1,"a":2}'), '{"a":2,"b":1}');
 });
+
+test("package_digest is part of the hash, as on the Python side", () => {
+  const resolved = verifyEnvelopeText(fixtureText(), KEY, expected);
+
+  assert.equal(resolved.manifest.package_digest, `sha256:${"a".repeat(64)}`);
+  const swapped = fixtureText().replace("a".repeat(64), "b".repeat(64));
+  assert.throws(() => verifyEnvelopeText(swapped, KEY, expected), /manifest/);
+});

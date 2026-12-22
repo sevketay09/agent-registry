@@ -1,10 +1,13 @@
 """Terfi ve yaşam döngüsü geçişleri."""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 from .. import store
 from ..config import get_settings
 from ..db import transaction
+from ..eval_attestation import attestation_hash
+from ..eval_subject import rollback_subject
 from ..gate import gate_passed
 from ..manifest import AgentManifest
 from ..policy import (
@@ -413,7 +416,8 @@ def rollback_version(
     """Hedef sürümün manifestinden yeni bir sürüm açar ve terfi ettirir.
 
     Mevcut sürüm satırı değişmez; rollback de yeni sürüm açmakla yapılır. Eval
-    kanıtı hedeften kopyalanır, kapı yine sunucuda koşar.
+    kanıtı hedeften kopyalanır, kapı yine sunucuda koşar. Kanıtın `subject` bloğu
+    hedefin manifestini gösterdiği için o hash yeni sürümde kabul edilir ve denetime yazılır.
     """
     version = _require_version(tenant, name, semver)
     agent = store.get_agent(tenant, name)
@@ -448,6 +452,13 @@ def rollback_version(
     created = create_version(
         tenant=tenant, name=name, manifest=manifest, actor=actor, source_ip=source_ip
     )
+    subject_hash = rollback_subject(
+        version, json.loads(manifest.canonical_json()), store.was_published(version["id"])
+    )
+    if subject_hash:
+        store.set_carried_eval(
+            created["id"], subject_hash, attestation_hash(version["eval_result"])
+        )
     validate_version(
         tenant=tenant,
         name=name,
@@ -462,7 +473,7 @@ def rollback_version(
         object_type="version",
         object_id=f"{tenant}/{name}@{new_semver}",
         after_hash=created["manifest_hash"],
-        detail={"from": semver, "to": new_semver, "env": env},
+        detail={"from": semver, "to": new_semver, "env": env, "eval_subject_hash": subject_hash},
         source_ip=source_ip,
     )
     promoted = promote_version(

@@ -2,6 +2,7 @@
 
 from .. import store
 from ..config import get_settings
+from ..eval_subject import carried_subject
 from ..gate import gate_passed, load_catalogs, run_gate
 from ..manifest import AgentManifest
 from ..policy import combined_hash, evaluate
@@ -130,6 +131,9 @@ def _evaluate_gate(tenant: str, manifest: AgentManifest, version: dict) -> list:
         policy_problems=policy_problems,
         policy_hash=combined_hash(policies),
         policy_evaluated=bool(policies),
+        require_eval_subject=any(p["rules"].get("require_eval_subject") for p in policies),
+        version_hash=version["manifest_hash"],
+        carried_subject_hash=carried_subject(version, version.get("eval_result")),
     )
 
 

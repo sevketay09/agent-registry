@@ -102,3 +102,11 @@ def insert_dependencies(version_id: int, deps: list[tuple[str, str]]) -> None:
                VALUES (%s, %s, %s) ON CONFLICT DO NOTHING""",
             [(version_id, kind, ref) for kind, ref in deps],
         )
+
+
+def set_carried_eval(version_id: int, subject_hash: str, eval_hash: str) -> None:
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE agent_version SET eval_subject_hash = %s, carried_eval_hash = %s WHERE id = %s",
+            (subject_hash, eval_hash, version_id),
+        )
