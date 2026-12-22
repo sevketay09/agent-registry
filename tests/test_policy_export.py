@@ -163,3 +163,23 @@ def test_another_tenants_agent_is_not_readable_through_the_path(client):
 
     assert response.status_code == 403
     assert response.json()["error"] == "forbidden_tenant"
+
+
+def test_a_candidate_is_in_force_only_where_it_is_deployed_itself(client):
+    """staging yayını sürümü `candidate` bırakır, ama araçları kapanmamalı."""
+    _deployed(client)
+    for version in ("2.4.0", "2.5.0"):
+        manifest = dict(MANIFEST, version=version)
+        assert client.post(f"{BASE}/versions", json={"manifest": manifest}).status_code == 201
+        assert client.post(f"{BASE}/versions/{version}:validate", json=EVAL).status_code == 200
+    staged = client.post(f"{BASE}/versions/2.4.0:promote", json={"env": "staging"})
+    assert staged.status_code == 200, staged.text
+
+    def in_force(version, env):
+        return client.get(f"{BASE}/versions/{version}/policy?format=rego&env={env}").json()[
+            "in_force"
+        ]
+
+    assert in_force("2.4.0", "staging") is True
+    assert in_force("2.4.0", "prod") is False
+    assert in_force("2.5.0", "staging") is False  # bir kardeşi yayında, kendisi değil

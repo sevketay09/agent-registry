@@ -58,6 +58,26 @@ def get_active_deployment(agent_id: int, env: str, region: str | None = None) ->
         return _one(cur)
 
 
+def is_live(version_id: int, env: str, region: str | None = None) -> bool:
+    """Tam olarak bu sürüm ortamda çalışıyor mu? Boşaltılan sürümün işleri de sürer."""
+    region_filter = " AND d.region = %s" if region else ""
+    params: list[Any] = [version_id, env]
+    if region:
+        params.append(region)
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"""SELECT 1
+                  FROM deployment d
+                  JOIN agent_version v ON v.id = d.version_id
+                 WHERE d.version_id = %s AND d.env = %s
+                   AND d.status IN ('active', 'canary', 'draining')
+                   AND v.state NOT IN ('retired', 'blocked'){region_filter}
+                 LIMIT 1""",
+            params,
+        )
+        return cur.fetchone() is not None
+
+
 def get_canary_deployment(agent_id: int, env: str, region: str) -> dict | None:
     with connection() as conn, conn.cursor() as cur:
         cur.execute(

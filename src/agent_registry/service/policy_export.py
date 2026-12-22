@@ -337,7 +337,11 @@ def policy_for(
         )
 
     deployment = store.get_active_deployment(record["id"], env, region)
-    in_force = row["state"] == "active" and deployment is not None
+    # prod dışındaki yayın ve canary sürümü `candidate` bırakır; resolve ona izin (grant) verir.
+    # O yüzden durum değil, bu sürümün kendi deployment'ı da yeterlidir.
+    in_force = (row["state"] == "active" and deployment is not None) or store.is_live(
+        row["id"], env, region
+    )
     manifest = row["manifest_json"] or {}
 
     if not in_force:
