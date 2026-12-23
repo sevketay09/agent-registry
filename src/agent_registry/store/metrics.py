@@ -19,7 +19,7 @@ def coverage_snapshot(tenant: str | None = None, hours: int = 24) -> dict:
         active = cur.fetchone()["n"]
 
         cur.execute(
-            f"""SELECT count(*) AS total,
+            f"""SELECT count(DISTINCT r.run_id) AS total,
                        count(DISTINCT (r.agent_id, r.env)) AS covered
                   FROM runtime_attestation r JOIN agent a ON a.id = r.agent_id
                  WHERE r.reported_at > now() - (%s * interval '1 hour'){tenant_filter}""",
@@ -129,9 +129,9 @@ def report_snapshot(tenant: str | None = None) -> dict:
 
 
 def attestation_outcomes(tenant: str | None = None, hours: int = 24) -> dict[str, int]:
-    """Son N saatteki koşuların sonucu: ok / error / aborted / unknown."""
+    """Son N saatteki koşuların sonucu; parçalı koşu son parçasının sonucuyla bir kez sayılır."""
     sql = (
-        "SELECT r.outcome, count(*) AS n FROM runtime_attestation r "
+        "SELECT DISTINCT ON (r.run_id) r.outcome FROM runtime_attestation r "
         "JOIN agent a ON a.id = r.agent_id "
         "WHERE r.reported_at > now() - make_interval(hours => %s)"
     )
@@ -139,7 +139,10 @@ def attestation_outcomes(tenant: str | None = None, hours: int = 24) -> dict[str
     if tenant:
         sql += " AND a.tenant = %s"
         params.append(tenant)
-    sql += " GROUP BY 1 ORDER BY 1"
+    sql = (
+        f"SELECT outcome, count(*) AS n FROM ({sql} ORDER BY r.run_id, r.attempt DESC) latest "
+        "GROUP BY 1 ORDER BY 1"
+    )
     with connection() as conn, conn.cursor() as cur:
         cur.execute(sql, params)
         return {row["outcome"]: row["n"] for row in cur.fetchall()}

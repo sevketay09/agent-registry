@@ -142,15 +142,27 @@ def insert_attestation(
     cost_usd: float | None = None,
     subject_type: str | None = None,
     subject: str | None = None,
+    attempt: int = 1,
 ) -> dict | None:
-    """run_id tekildir; aynı çalıştırma tekrar bildirilirse None döner."""
+    """(run_id, attempt) tekildir; aynı parça tekrar bildirilirse None döner.
+
+    Bir run_id tek ajana aittir: başka ajanın run_id'sine parça eklenemez.
+    """
     with connection() as conn, conn.cursor() as cur:
+        # Aynı run_id'yi iki ajan aynı anda bildirirse kontrol ile ekleme arası kapalı kalır.
+        cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (run_id,))
+        cur.execute(
+            "SELECT 1 FROM runtime_attestation WHERE run_id = %s AND agent_id <> %s LIMIT 1",
+            (run_id, agent_id),
+        )
+        if cur.fetchone():
+            return None
         cur.execute(
             """INSERT INTO runtime_attestation
                  (agent_id, version_id, tenant, env, region, manifest_hash, run_id,
-                reported_by, outcome, error_code, cost_usd, subject_type, subject)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-               ON CONFLICT (run_id) DO NOTHING
+                reported_by, outcome, error_code, cost_usd, subject_type, subject, attempt)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT (run_id, attempt) DO NOTHING
                RETURNING id, reported_at""",
             (
                 agent_id,
@@ -166,6 +178,7 @@ def insert_attestation(
                 cost_usd,
                 subject_type,
                 subject,
+                attempt,
             ),
         )
         return cur.fetchone()

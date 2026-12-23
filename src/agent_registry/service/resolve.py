@@ -283,6 +283,7 @@ def attest(
     cost_usd: float | None = None,
     subject_type: str | None = None,
     subject: str | None = None,
+    attempt: int | None = None,
 ) -> dict:
     """Runtime'ın yüklediği sürümü kaydeder; aktif deployment ile eşleşmezse fail-closed."""
     with transaction():
@@ -348,6 +349,7 @@ def attest(
             cost_usd=cost_usd,
             subject_type=subject_type,
             subject=subject,
+            attempt=attempt or 1,
         )
         if row is None:
             return {"recorded": False, "run_id": run_id, "reason": "duplicate run_id"}
@@ -364,6 +366,7 @@ def attest(
                 "run_id": run_id,
                 "outcome": outcome,
                 "error_code": error_code,
+                **({"attempt": attempt} if attempt else {}),
                 **({"subject_type": subject_type, "subject": subject} if subject else {}),
             },
             source_ip=source_ip,

@@ -6,6 +6,8 @@ pinned to.
 
 ## Unreleased
 
+- `attest` accepts `outcome=paused` (a run waiting for an approval) and an optional `attempt` part
+  number: parts share the `run_id`, costs add up, and reports count them as one run (migration 030).
 - `resolve?version=` issues a grant for an earlier published version. Blocked, retired, withdrawn
   and frozen ones are refused; a superseded one for `max_previous_version_resolve_hours` (default 24).
 - Policy rules `require_package_digest` and `require_eval_subject` (both off by default). Evidence

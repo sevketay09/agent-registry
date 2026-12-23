@@ -29,11 +29,11 @@ def spend_rows(
     sql = f"""
         SELECT a.name                                            AS agent,
                v.manifest_json #>> '{{model_policy,primary}}'    AS model,
-               COUNT(*)                                          AS runs,
+               COUNT(DISTINCT ra.run_id)                         AS runs,
                COALESCE(SUM(ra.cost_usd), 0)::float8             AS cost_usd,
-               COUNT(*) FILTER (WHERE ra.outcome = 'aborted')    AS aborted,
-               COUNT(*) FILTER (WHERE ra.outcome = 'error')      AS errors,
-               COUNT(*) FILTER (WHERE ra.cost_usd IS NULL)       AS unpriced
+               COUNT(DISTINCT ra.run_id) FILTER (WHERE ra.outcome = 'aborted') AS aborted,
+               COUNT(DISTINCT ra.run_id) FILTER (WHERE ra.outcome = 'error')   AS errors,
+               COUNT(DISTINCT ra.run_id) FILTER (WHERE ra.cost_usd IS NULL)    AS unpriced
           FROM runtime_attestation ra
           JOIN agent a         ON a.id = ra.agent_id
           JOIN agent_version v ON v.id = ra.version_id
@@ -54,9 +54,9 @@ def spend_total(
 ) -> dict:
     window, params = _window(since, until)
     sql = f"""
-        SELECT COUNT(*)                                          AS runs,
+        SELECT COUNT(DISTINCT ra.run_id)                         AS runs,
                COALESCE(SUM(ra.cost_usd), 0)::float8             AS cost_usd,
-               COUNT(*) FILTER (WHERE ra.cost_usd IS NULL)       AS unpriced_runs,
+               COUNT(DISTINCT ra.run_id) FILTER (WHERE ra.cost_usd IS NULL) AS unpriced_runs,
                MIN(ra.reported_at)                               AS first_run,
                MAX(ra.reported_at)                               AS last_run
           FROM runtime_attestation ra

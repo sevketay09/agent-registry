@@ -76,6 +76,7 @@ def attest(tenant: str, name: str, body: AttestIn, principal: PrincipalDep):
         run_id=body.run_id,
         actor=principal.actor,
         outcome=body.outcome,
+        attempt=body.attempt,
         error_code=body.error_code,
         cost_usd=body.cost_usd,
         subject_type=body.subject_type,

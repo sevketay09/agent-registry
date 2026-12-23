@@ -834,6 +834,11 @@ detection. LiteLLM hook, Envoy `ext_authz` and Cedar/OPA wiring:
 `runtime_attestation` row, never a token (a `token` field or query parameter is a 422). Sending one
 without the other is a 422; omitting both leaves the record exactly as before.
 
+**Paused runs.** A run that waits for an approval is attested with `outcome=paused`. When it
+continues, it attests again with the same `run_id` and `attempt` 2, 3, …, each part with its own
+`cost_usd`; spend and outcome reports count the parts as one run. Without `attempt` a repeated
+`run_id` is ignored, as before.
+
 **A record that survives the deployment.** The grant proves what the agent may do *now*; it says
 nothing to a third party a year later. `GET …/agent-manifest` signs the approved version as an
 [Agent Manifest v0.2](docs/agent-manifest.md) (COSE_Sign1, Ed25519) with `profile:

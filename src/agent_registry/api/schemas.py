@@ -45,7 +45,9 @@ class AttestIn(BaseModel):
     region: str = "default"
     run_id: str = Field(min_length=1, max_length=200)
     # Sonuç: eski istemciler göndermez, 'unknown' olarak kalır (başarı sayılmaz).
-    outcome: Literal["ok", "error", "aborted", "unknown"] = "unknown"
+    outcome: Literal["ok", "error", "aborted", "paused", "unknown"] = "unknown"
+    # Duraklayıp devam eden koşunun parça numarası; göndermeyen istemci tek parçadır.
+    attempt: int | None = Field(default=None, ge=1, le=2_147_483_647)
     error_code: str | None = Field(default=None, max_length=120)
     cost_usd: float | None = Field(default=None, ge=0)
     # "Kimin adına": çalıştırma bir müşteri/çalışan/sistem adına yapıldıysa.
