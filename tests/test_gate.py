@@ -21,6 +21,11 @@ def test_unknown_tool_fails():
     assert not tool_check.passed
 
 
+def test_agent_without_tools_passes():
+    checks = run_gate(dict(MANIFEST, tools=[], data_scopes=[]), EVAL, CATALOGS, conflicts=[])
+    assert not [c for c in checks if not c.passed]
+
+
 def test_scope_outside_team_fails():
     checks = run_gate(dict(MANIFEST, data_scopes=["claims:read", "salaries:read"]), EVAL, CATALOGS)
     assert not next(c for c in checks if c.name == "data_scopes").passed
