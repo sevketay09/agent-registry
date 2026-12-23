@@ -17,6 +17,8 @@ Kurallar (hepsi opsiyonel):
   (varsayılan `true` — onay her zaman; `false` açık bir tercihtir)
 - `max_previous_version_resolve_hours`: `resolve?version=` ile eski bir sürüm, ardılı
   yayınlandıktan sonra en fazla bu kadar saat çözülebilir (yazılmazsa 24; en sıkı politika kazanır)
+- `reversible_write_without_approval_envs`: bu ortamlarda geri alınabilir bir yazma, ihraç edilen
+  politikada kural 3 onayı istemez (varsayılan: ister). Ayarı yazan her politika ortamı saymalı
 - `required_approver_roles`: değişen yetki alanına göre onaylayanın taşıması gereken roller
   (ör. `{"cloud_allowed": ["security", "compliance"]}`)
 
@@ -48,6 +50,7 @@ KNOWN_RULES = {
     "require_eval_subject",
     "required_approver_roles",
     "max_previous_version_resolve_hours",
+    "reversible_write_without_approval_envs",
 }
 
 DEFAULT_PREVIOUS_VERSION_RESOLVE_HOURS = 24
@@ -160,7 +163,13 @@ def validate_rules(rules: Any) -> list[str]:
     _numbers("max_data_scopes", low=0)
     _numbers("max_previous_version_resolve_hours", low=0)
     _numbers("min_success_rate", low=0, high=1)
-    for key in ("deny_tools", "allow_tools", "deny_models", "require_human_gate_for_criticality"):
+    for key in (
+        "deny_tools",
+        "allow_tools",
+        "deny_models",
+        "require_human_gate_for_criticality",
+        "reversible_write_without_approval_envs",
+    ):
         _string_list(key)
     approvals = rules.get("required_approvals_for_criticality")
     if approvals is not None and (

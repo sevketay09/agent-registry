@@ -29,6 +29,10 @@ export interface AgentManifest extends Record<string, unknown> {
   package_digest?: string;
   /** @deprecated old name of `package_digest`; equal to it when both are set. */
   content_digest?: string;
+  /** JSON Schema (Draft 2020-12) of a run's input; part of the manifest hash when present. */
+  input_schema?: Record<string, unknown>;
+  /** Upper bounds of one run; they can only lower the platform's limits. */
+  limits?: { max_seconds?: number; max_steps?: number };
 }
 
 export interface ResolveEnvelope {

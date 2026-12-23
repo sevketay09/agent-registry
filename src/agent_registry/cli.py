@@ -21,7 +21,7 @@ from .gate import gate_passed, load_catalogs, run_gate
 from .manifest import AgentManifest
 from .policy import combined_hash, evaluate, policy_hash, validate_rules
 from .service import RegistryError
-from .signers import SignerError, get_signer
+from .signers import SignerError, get_eval_signer
 from .webhooks import deliver_once
 
 
@@ -161,7 +161,7 @@ def cmd_gate(args) -> int:
         # İmzalı bir eval, zorunluluk açık olmasa da doğrulanabilmeli. Anahtar
         # tanımlı değilse imza doğrulanamaz; run_gate bunu eval_evidence
         # kontrolünde fail-closed olarak raporlar.
-        signer = get_signer(get_settings())
+        signer = get_eval_signer(get_settings())
     except SignerError:
         signer = None
 
@@ -411,13 +411,22 @@ def cmd_archive_audit(args) -> int:
     lines = [json.dumps(row, ensure_ascii=False, default=str) for row in rows]
     Path(args.out).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
     # Manifest: dosyanın özeti + o andaki imzalı kök (silinen yok, yalnız kanıt).
+    root = service.transparency_root()
+    seal = service.archive_seal(rows, root["tree_size"])
     manifest = write_manifest(
         args.out,
         before=before.isoformat(),
         row_count=len(rows),
         last_audit_id=rows[-1]["id"] if rows else None,
-        root=service.transparency_root(),
+        root=root,
+        seal=seal,
     )
+    if seal["unsealed_ids"]:
+        print(
+            f"warning: {len(seal['unsealed_ids'])} event(s) are not in the transparency tree: "
+            f"{seal['unsealed_ids'][:10]}",
+            file=sys.stderr,
+        )
     print(f"archived {len(rows)} event(s) to {args.out}")
     print(f"manifest {manifest}")
     return 0
@@ -438,6 +447,13 @@ def cmd_verify_archive(args) -> int:
             f"last audit id {summary['last_audit_id']}, "
             f"root tree_size {summary['tree_size']}"
         )
+        if not summary["content_verified"]:
+            why = (
+                f"{summary['unsealed_rows']} row(s) are not in the tree"
+                if summary["unsealed_rows"]
+                else "the archive predates per-row sealing"
+            )
+            print(f"warning: row content is not verified against the signed root ({why})")
     return 0
 
 

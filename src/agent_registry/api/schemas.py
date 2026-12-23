@@ -65,6 +65,33 @@ class FreezeIn(BaseModel):
     reason: str = Field(min_length=3)
 
 
+class ScopeIn(BaseModel):
+    """Kapsamlı dondurmanın hedefi. `name="*"`: kiracıdaki bütün ajanlar."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tenant: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    scope_type: Literal["tool", "model", "write"]
+    scope_value: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _value(self) -> "ScopeIn":
+        if (self.scope_value is None) != (self.scope_type == "write"):
+            raise ValueError(
+                "scope_value is required for tool and model, and not allowed for write"
+            )
+        return self
+
+
+class ScopedFreezeIn(ScopeIn):
+    reason: str = Field(min_length=3)
+
+
+class ScopedUnfreezeRequestIn(ScopeIn):
+    reason: str | None = None
+
+
 class GrantVerifyIn(BaseModel):
     token: str = Field(min_length=1)
     audience: str | None = None
@@ -87,6 +114,9 @@ class ToolIn(BaseModel):
     data_class: DataClass | None = None
     production: bool | None = None
     version: str | None = Field(default=None, min_length=1)
+    # Çıktısı güvenilmez mi (çağıran taraf koşuyu "tainted" sayar); yazması geri alınabilir mi.
+    untrusted_output: bool | None = None
+    reversible: bool | None = None
 
 
 class SkillIn(BaseModel):

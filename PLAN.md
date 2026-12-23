@@ -98,6 +98,10 @@ POST /v1/agents/{tenant}/{name}:retire               ajanı emekliye ayır
 GET  .../resolve?env=&region=&routing_key=           imzalı çözümleme (audit'li)
 POST .../attest                                      runtime yüklediği sürümü bildirir
 POST /v1/grants/verify                               grant doğrulama (anahtarsız araçlar)
+POST /v1/freezes                                     tek araç/model/yazma dondurma
+POST /v1/freezes:request-unfreeze · :unfreeze        kapsamlı çözme (iki kişi)
+GET  /v1/revocations?since=&scopes=all               dondurma olayları (kapsamlılar yalnız all ile)
+GET  /v1/policy-bundle?env=&tenant=&format=          ortamda yürürlükteki tüm politikalar
 GET  /v1/keys                                        grant public key'leri (JWKS)
 POST /v1/promotions/{id}/approve                     dört göz onayı
 GET  /v1/agents?tenant=&owner=&stale=&limit=&offset= envanter

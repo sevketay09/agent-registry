@@ -13,7 +13,8 @@ CEL/policy hooks, an Envoy `ext_authz` filter talking to OPA.
 
 ```
 GET /v1/agents/{tenant}/{name}/versions/{semver}/policy?format=cedar|rego&env=prod&region=default
-    [&batch_limit=1000]
+    [&batch_limit=1000][&package=qualified]
+GET /v1/policy-bundle?env=prod&format=cedar|rego[&tenant=][&region=][&batch_limit=1000]
 ```
 
 ```json
@@ -32,6 +33,17 @@ GET /v1/agents/{tenant}/{name}/versions/{semver}/policy?format=cedar|rego&env=pr
 
 `policy_hash` is the SHA-256 of the policy text. Pin it in CI the way you pin the manifest hash: if
 the manifest changes, the policy changes, and the pin moves with it.
+
+`package=qualified` (Rego only) names the package
+`docket.by_version["<tenant>"]["<agent>"]["<version>"]` and adds that path as `package` in the
+response. Use it when one OPA holds more than one version or tenant: the default
+`docket.<agent>` package collides. Query
+`data.docket.by_version["acme"]["claim-triage"]["2.3.1"].allow`.
+
+`/v1/policy-bundle` returns `{env, region, tenant, format, count, bundle_hash, policies}`: one entry
+(the single-export response) for every version running in `env`, canary and draining ones included.
+Its Rego packages are always qualified. A freeze is not part of the text (rule 6), and a version that
+left the environment is simply absent: replace the whole set, do not merge into it.
 
 ## Cedar
 
@@ -129,7 +141,7 @@ export — the ones that need runtime facts read them from `context`.
 | 3 | tainted run writing/egressing → approval | `kind` `write`/`egress` tools require `approval_ids` while `context.tainted == true` |
 | 4 | one call touching > `batch_limit` records → approval | every tool requires `approval_ids` while `context.batch_records > batch_limit` |
 | 5 | sandbox calling a production tool → deny | in `env=sandbox` the policy lists only tools declared `production: false`; unknown is treated as production |
-| 6 | agent under freeze → deny | **not in this text**: the `:freeze` switch, `resolve` 423 and the SDK's revocation check |
+| 6 | agent under freeze → deny | **not in this text**: the `:freeze` switch, `resolve` 423 and the SDK's revocation check (tool, model and write freezes: `/v1/freezes`) |
 | 7 | pilot-stage agent used outside its pilot group → deny | when the manifest declares `pilot_groups`, the call must carry a matching `context.pilot_group` |
 
 "Approval" in a policy engine can only mean one thing: without proof the call is denied. The gateway
@@ -143,6 +155,14 @@ and `data_class` on the tool (`PUT /v1/catalogs/tools/{name}`). An unknown `kind
 criticality names `high` and `level2` (see `WRITE_APPROVAL_CRITICALITIES` in
 `src/agent_registry/service/policy_export.py`); rule 4's default threshold is 1000 and is overridable
 per request with `batch_limit` — the value is written into the policy text, so it moves `policy_hash`.
+
+Rule 3 has one opt-out. The catalogue can mark a tool `reversible: true`, and a policy rule
+`reversible_write_without_approval_envs: ["sandbox"]` (`PUT /v1/policies/{name}`) then lets a
+reversible `write` run without the rule 3 approval in those environments; egress and rules 2 and 4
+are unaffected. It is off by default, and when several policies set it every one of them must list
+the environment. The policy text notes each skipped tool, so `policy_hash` moves only when something
+is skipped. `untrusted_output: true` in the catalogue is data for the caller: it is what should set
+`context.tainted`.
 
 ## What "not in force" means
 

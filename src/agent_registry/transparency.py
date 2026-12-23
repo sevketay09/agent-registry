@@ -7,7 +7,8 @@ eklenen ya da değiştirilen bir satır kökü değiştirir.
 
 Tasarım bilinçli olarak küçük:
 
-- yaprak = audit satırının kanonik JSON'u (id, actor, action, object, hash'ler, ts)
+- yaprak = audit satırının kanonik JSON'u (id, actor, action, object, hash'ler, ts; sürüm 2'de
+  `detail`in özeti)
 - iç düğüm = sha256("node:" + sol + sağ); tek kalan düğüm yukarı taşınır (RFC 6962 tarzı)
 - kanıt = kardeş hash'lerin yönüyle listesi; `verify_inclusion` kökü yeniden üretir
 - kök, registry'nin imza anahtarıyla imzalanır: `{tree_size, root_hash, signed_at}`
@@ -20,31 +21,41 @@ sunucusu ve dışarıya kök yayımlama; onlar operasyonel kontrollerdir (`docs/
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 from collections.abc import Callable
+from datetime import UTC
 from hashlib import sha256
 from typing import Any
 
 LEAF_PREFIX = "leaf:"
+# Yeni satırların yaprak sürümü (sql/033).
+LEAF_VERSION = 2
 NODE_PREFIX = "node:"
 EMPTY_ROOT = "sha256:" + sha256(b"empty").hexdigest()
 
 
-def leaf_payload(row: dict[str, Any]) -> dict[str, Any]:
-    """Yaprak: satırın kimliği, içeriği ve `detail` özeti.
+def _detail_hash(detail: Any) -> str | None:
+    if detail is None:
+        return None
+    body = json.dumps(detail, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return "sha256:" + sha256(body.encode("utf-8")).hexdigest()
 
-    `detail` doğrudan değil kanonik özeti (`detail_hash`) olarak girer: serbest biçimli
-    JSONB'nin kökü değiştirmesi engellenir ama tek bir alanı değiştirmek yaprağı
-    değiştirir; böylece audit `detail` Merkle kökünün kapsamındadır.
+
+def leaf_payload(row: dict[str, Any]) -> dict[str, Any]:
+    """Yaprağın içeriği; satırdan ya da daha önce üretilmiş bir yapraktan.
+
+    Satırın `leaf_version` kolonu hesabı seçer. 1 (eski satırlar): `detail` yaprakta yok.
+    2: `detail`in kanonik sha256'sı (`detail_hash`) yaprakta, `ts` UTC. Sürüm 2 bir satır
+    `detail` okunmadan verilirse `KeyError`: sessizce boş özet üretilmez.
     """
-    detail = row.get("detail")
-    detail_hash = None
-    if detail is not None:
-        body = json.dumps(detail, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-        detail_hash = "sha256:" + hashlib.sha256(body.encode("utf-8")).hexdigest()
-    return {
+    version = int(row.get("leaf_version") or 1)
+    if version not in (1, LEAF_VERSION):
+        raise ValueError(f"unknown leaf version: {version}")
+    ts = row["ts"]
+    if hasattr(ts, "isoformat"):
+        ts = (ts.astimezone(UTC) if version == LEAF_VERSION else ts).isoformat()
+    payload = {
         "id": int(row["id"]),
         "actor": row["actor"],
         "action": row["action"],
@@ -52,14 +63,34 @@ def leaf_payload(row: dict[str, Any]) -> dict[str, Any]:
         "object_id": row["object_id"],
         "before_hash": row.get("before_hash"),
         "after_hash": row.get("after_hash"),
-        "detail_hash": detail_hash,
-        "ts": row["ts"].isoformat() if hasattr(row["ts"], "isoformat") else str(row["ts"]),
+        "ts": str(ts),
     }
+    if version == LEAF_VERSION:
+        payload["leaf_version"] = version
+        payload["detail_hash"] = (
+            _detail_hash(row["detail"]) if "detail" in row else row["detail_hash"]
+        )
+    elif "detail" not in row and "detail_hash" in row:
+        payload["detail_hash"] = row["detail_hash"]
+    return payload
 
 
 def leaf_hash(row: dict[str, Any]) -> str:
     body = json.dumps(leaf_payload(row), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return "sha256:" + sha256((LEAF_PREFIX + body).encode("utf-8")).hexdigest()
+
+
+def matching_leaf(row: dict[str, Any], stored_hash: str) -> dict[str, Any] | None:
+    """Satırın, saklı düğümü üreten yaprağı; hiçbiri üretmiyorsa None (satır değişmiş).
+
+    Eski satırların iki biçimi var: yayınlanan sürümler `detail_hash` anahtarını hiç yazmadı,
+    sonraki bir ara sürüm boş yazdı. Kök hangisiyle kurulduysa o geçerli kalır.
+    """
+    payload = leaf_payload(row)
+    candidates = [payload]
+    if "leaf_version" not in payload:
+        candidates.append({**payload, "detail_hash": None})
+    return next((c for c in candidates if leaf_hash(c) == stored_hash), None)
 
 
 def _node(left: str, right: str) -> str:

@@ -127,7 +127,8 @@ def _clean():
             "runtime_attestation, audit_event, promotion_approval, unfreeze_request, "
             "dependency, promotion, "
             "deployment, agent_version, agent, tool_observation, mcp_server, "
-            "skill_catalog, tool_catalog, model_catalog, team_catalog, policy "
+            "skill_catalog, tool_catalog, model_catalog, team_catalog, policy, "
+            "scoped_unfreeze_request "
             "RESTART IDENTITY CASCADE"
         )
         conn.commit()

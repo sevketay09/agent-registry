@@ -1,6 +1,6 @@
 apiVersion: v2
 name: agent-registry
 description: Agent Registry with a validating admission webhook
-version: 0.2.0
+version: 0.3.0
 appVersion: "0.10.2"
 type: application

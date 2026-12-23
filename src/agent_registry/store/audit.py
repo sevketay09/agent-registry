@@ -5,6 +5,11 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from ..db import connection
+from ..transparency import LEAF_VERSION
+
+# Denetim yazarları bunu paylaşımlı tutar (commit'e kadar); ağaç kuran, sıradaki kimlikleri
+# okumadan önce münhasır alır. Böylece küçük kimlikli bir satır ağacın gerisinde kalamaz.
+AUDIT_WRITE_LOCK_KEY = 0x41554454  # 'AUDT'
 
 
 def insert_audit(
@@ -19,10 +24,12 @@ def insert_audit(
     source_ip: str | None = None,
 ) -> None:
     with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock_shared(%s)", (AUDIT_WRITE_LOCK_KEY,))
         cur.execute(
             """INSERT INTO audit_event
-                 (actor, action, object_type, object_id, before_hash, after_hash, detail, source_ip)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                 (actor, action, object_type, object_id, before_hash, after_hash, detail, source_ip,
+                  leaf_version)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             (
                 actor,
                 action,
@@ -32,6 +39,7 @@ def insert_audit(
                 after_hash,
                 Jsonb(detail) if detail is not None else None,
                 source_ip,
+                LEAF_VERSION,
             ),
         )
 
@@ -113,7 +121,7 @@ def audit_tree_rows() -> list[dict]:
     with connection() as conn, conn.cursor() as cur:
         cur.execute(
             """SELECT id, actor, action, object_type, object_id,
-                      before_hash, after_hash, ts
+                      before_hash, after_hash, ts, detail, leaf_version
                  FROM audit_event ORDER BY id"""
         )
         return cur.fetchall()

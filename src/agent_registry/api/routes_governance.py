@@ -1,12 +1,14 @@
 """Katalog, policy ve webhook uçları."""
 
+from typing import Literal
+
 from fastapi import APIRouter, Query, Request, Response
 
 from .. import service, store
 from ..auth import require_role, require_tenant
 from ..config import get_settings
 from ..service import RegistryError
-from .deps import PrincipalDep, catalog_tenant
+from .deps import PrincipalDep, catalog_tenant, list_tenant
 from .schemas import (
     McpServerIn,
     ModelIn,
@@ -58,6 +60,8 @@ def upsert_tool(
         data_class=body.data_class,
         production=body.production,
         version=body.version,
+        untrusted_output=body.untrusted_output,
+        reversible=body.reversible,
     )
     store.insert_audit(
         actor=principal.actor,
@@ -73,6 +77,14 @@ def upsert_tool(
             "kind": body.kind,
             "data_class": body.data_class,
             "production": body.production,
+            **{
+                key: value
+                for key, value in (
+                    ("untrusted_output", body.untrusted_output),
+                    ("reversible", body.reversible),
+                )
+                if value is not None
+            },
             "version": body.version,
         },
     )
@@ -394,6 +406,7 @@ def export_version_policy(
     gateway_arn: str | None = Query(default=None),
     target_name: str = Query(default="mcp"),
     batch_limit: int = Query(default=1000, ge=1),
+    package: Literal["agent", "qualified"] = Query(default="agent"),
 ):
     """Manifestin verdiği yetkiyi Cedar/Rego olarak verir — gateway'lerde aynı karar uygulanabilsin.
 
@@ -414,6 +427,7 @@ def export_version_policy(
         gateway_arn=gateway_arn,
         target_name=target_name,
         batch_limit=batch_limit,
+        qualified_package=package == "qualified",
     )
     store.insert_audit(
         actor=principal.actor,
@@ -425,6 +439,40 @@ def export_version_policy(
             "target": target,
             "env": env,
             "policy_hash": result["policy_hash"],
+        },
+    )
+    return result
+
+
+@router.get("/v1/policy-bundle")
+def export_policy_bundle(
+    principal: PrincipalDep,
+    env: str = Query(default="prod"),
+    tenant: str | None = Query(default=None),
+    region: str | None = Query(default=None),
+    format: str = Query(default="cedar"),
+    batch_limit: int = Query(default=1000, ge=1),
+):
+    """Bir ortamda yürürlükteki bütün sürümlerin politikaları tek çağrıda.
+
+    Rego paketleri her zaman nitelikli: aynı ajanın iki sürümü bir OPA'da çakışmaz.
+    """
+    require_role(principal, "publisher", "security", "runtime")
+    target = list_tenant(principal, tenant)
+    result = service.export_policy_bundle(
+        tenant=target, env=env, region=region, fmt=format, batch_limit=batch_limit
+    )
+    store.insert_audit(
+        actor=principal.actor,
+        action="policy.export_bundle",
+        object_type="environment",
+        object_id=f"{target or '*'}/{env}",
+        detail={
+            "format": format,
+            "env": env,
+            "count": result["count"],
+            "bundle_hash": result["bundle_hash"],
+            **({"tenant": target} if target else {}),
         },
     )
     return result

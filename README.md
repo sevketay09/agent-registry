@@ -371,6 +371,9 @@ payload = {..., "suite": "claim-triage-v4", "success_rate": 0.947}
 payload["attestation"] = build_attestation(payload, get_signer(settings))
 ```
 
+To verify with public keys only, set `EVAL_PUBLIC_KEYS_DIR` and let CI sign with Ed25519
+([Operations](docs/operations.md#eval-evidence-keys-ed25519)).
+
 The signature covers the canonical payload with the `attestation` field removed, so changing a single
 digit afterwards breaks it — including at promotion time, when the gate re-verifies what was stored.
 Turn enforcement on for production deployments:
@@ -561,7 +564,10 @@ POST /v1/agents/{tenant}/{name}:request-unfreeze  the owner team asks; a securit
 POST /v1/agents/{tenant}/{name}:unfreeze?request_id=  lift it (two distinct actors)
 POST /v1/tenants/{tenant}:freeze               stop every agent in a tenant
 POST /v1/tenants/{tenant}:unfreeze             lift it (agent-level freezes survive)
-GET  /v1/revocations?since=                    freeze events after a cursor
+GET  /v1/revocations?since=                    freeze events after a cursor (&scopes=all: scoped ones)
+POST /v1/freezes                               freeze one tool, model or all writes
+POST /v1/freezes:request-unfreeze · :unfreeze  lift it (two distinct actors)
+GET  /v1/policy-bundle?env=&format=            every policy in force in one environment
 GET  /v1/frozen                                who is frozen right now
 GET  /v1/decisions/{decision_id}               why a request was refused
 GET  /ui                                       the page: the four questions, one screen each

@@ -70,6 +70,29 @@ uv run docket init-db
 uv run docket doctor
 ```
 
+### Upgrading past migration 033 (audit leaf version) and 031 (freeze scopes)
+
+- Both are additive. Older instances keep writing audit rows while the new ones roll out; those rows
+  keep the old leaf calculation and every historic root stays valid.
+- During the overlap, and after a rollback to an older release, the old instances' `/v1/transparency/*`
+  endpoints answer with an error once a new row is in the tree. They cannot corrupt it: the database
+  refuses their leaf for a new row. Other endpoints work.
+- Create no scoped freeze until every instance is upgraded. An older instance serves scoped rows on
+  `/v1/revocations` as if they concerned the whole agent, so lifting a tool freeze would read as
+  lifting an agent freeze. Before a rollback, lift scoped freezes and check that no lifted scope
+  belongs to an agent that is frozen as a whole.
+
+## Eval evidence keys (Ed25519)
+
+`EVAL_PUBLIC_KEYS_DIR` holds `<kid>.pub` files (`docket keys generate --kid eval-2026 --dir ./keys`
+makes the pair). The private key stays in CI:
+`docket-evalkit run … --sign-ed25519-key eval-2026.key --sign-kid eval-2026`. With the directory set
+the registry accepts only Ed25519 evidence from those keys, holds no eval secret, and refuses to
+start verifying if one of them is also a grant/manifest key. Unset, evidence is HMAC as before
+(`EVAL_SIGNING_KEY`, else the manifest signer). Rotate by adding the new `.pub`, switching CI, and
+keeping the old `.pub` as long as versions signed with it can still be promoted; removing it revokes
+them. An empty directory fails closed (503).
+
 ## Backups
 
 The database is the whole system; the artifact store holds the eval bodies their hashes point at.
@@ -80,8 +103,9 @@ The database is the whole system; the artifact store holds the eval bodies their
   the corresponding eval evidence unreadable, which makes a past promotion unexplainable.
 - **Restore drill:** `scripts/restore_drill.sh` dumps one PostgreSQL container, restores into a
   second one, compares row counts and the audit ledger, and prints the measured time. Measured on a
-  developer laptop with 100 005 audit rows (640 KB dump): dump 0.3 s, restore into an empty server
-  2.2 s, 5.2 s until `resolve` answered. Measure again with production volume.
+  developer laptop with 100 005 audit rows (644 KB dump), schema up to migration 033: dump 0.4 s,
+  restore into an empty server 6.0 s, 12.1 s until `resolve` answered (an idle machine has done it
+  in 2.2 s and 5.2 s on an earlier schema). Measure again with production volume.
 - **Keys:** the signing key is not in the backup on purpose. Losing it means re-signing resolves, not
   restoring from a dump. Keep it in the secret manager, with a documented rotation.
 
@@ -122,8 +146,14 @@ registry's signing key — any edit to the JSONL or to the manifest's root fails
 `--json` it prints `{file, manifest, line_count, last_audit_id, tree_size, root_hash, complete}`;
 `complete` is true when the archive is the whole ledger (`tree_size == line_count`).
 
-Limits: the root covers the entire ledger, so for a partial archive it binds the file, not each row
-to the tree — prove one row with `/v1/transparency/proof?audit_id=`. WORM delivery, retention and
+Format `docket-audit-archive/2` also carries the leaf hashes of the tree up to the last archived row
+and a consistency proof, so `verify-archive` recomputes every row's leaf (with `detail` for rows
+written after migration 033) and checks it against the signed root, partial archives included.
+`--json` adds `content_verified` and `unsealed_rows`. `content_verified` is `false`, with a warning,
+for a `/1` archive (those still verify, but only file digest and root signature) and for old rows
+that never entered the tree. The manifest is not signed as a whole, so someone who can rewrite both
+files can turn a `/2` archive into a `/1` one: treat `content_verified: false` on a new archive as
+tampering. WORM delivery, retention and
 the schedule are operational; the manifest changes on every run (`signed_at`), so archive once per
 period and keep the manifest next to the JSONL. Verify on read, not only on write.
 
@@ -182,6 +212,20 @@ curl -s "$REG/v1/agents/acme/claim-triage/resolve" -H "Authorization: Bearer $RT
 # agent_frozen
 uv run docket unfreeze acme/claim-triage --request   # owner team asks
 uv run docket unfreeze acme/claim-triage --request-id 1   # security confirms (two actors)
+```
+
+**Stop one tool, one model or all writes**, leaving the agent running. `scope_type` is `tool`,
+`model` or `write` (tools whose catalogue kind is `write` or `egress`); `name` `*` means every agent
+of the tenant (security only). `resolve` is not affected: the SDK or gateway enforces the scope, and
+a client that does not read `?scopes=all` ignores it, so freeze the whole agent if unsure.
+
+```bash
+curl -s -X POST "$REG/v1/freezes" -H "Authorization: Bearer $SEC" -H 'content-type: application/json' \
+  -d '{"tenant":"acme","name":"claim-triage","scope_type":"tool","scope_value":"claim_read","reason":"bad output"}'
+# lifting: the same body without "reason" requests, a second person (security) confirms
+curl -s -X POST "$REG/v1/freezes:request-unfreeze" -H "Authorization: Bearer $PUB" -H 'content-type: application/json' \
+  -d '{"tenant":"acme","name":"claim-triage","scope_type":"tool","scope_value":"claim_read"}'
+curl -s -X POST "$REG/v1/freezes:unfreeze?tenant=acme&request_id=1" -H "Authorization: Bearer $SEC"
 ```
 
 **Stop a whole tenant** — same switch, one event, `423 tenant_frozen` for every agent in it:

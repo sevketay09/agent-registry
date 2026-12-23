@@ -27,9 +27,16 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .transparency import root_payload
+from .transparency import (
+    matching_leaf,
+    merkle_root,
+    root_payload,
+    verify_consistency,
+)
 
+# 1: yalnız dosya özeti ve kök imzası. 2: her satır imzalı köke karşı da denetlenir.
 FORMAT = "docket-audit-archive/1"
+SEALED_FORMAT = "docket-audit-archive/2"
 
 
 class ArchiveError(Exception):
@@ -53,11 +60,13 @@ def write_manifest(
     last_audit_id: int | None,
     root: dict[str, Any],
     created_at: str | None = None,
+    seal: dict[str, Any] | None = None,
 ) -> Path:
     """Manifest'i yazar ve yolunu döner; kök, çağıranın verdiği imzalı köktür."""
     path = Path(jsonl_path)
     manifest = {
-        "format": FORMAT,
+        "format": SEALED_FORMAT if seal is not None else FORMAT,
+        **(seal or {}),
         "created_at": created_at or datetime.now(UTC).isoformat(),
         "before": before,
         "file": path.name,
@@ -87,6 +96,40 @@ def _verify_root_signature(root: dict[str, Any]) -> None:
         raise ArchiveError(f"root signature does not verify: {exc}") from exc
 
 
+def _verify_rows(rows: list[dict[str, Any]], manifest: dict[str, Any]) -> int:
+    """Satırları mühre, mührü imzalı köke karşı denetler; mühürsüz eski satır sayısını döndürür."""
+    try:
+        sealed = {int(audit_id): str(leaf) for audit_id, leaf in manifest["tree_prefix"]}
+        leaves = [str(leaf) for _, leaf in manifest["tree_prefix"]]
+        unsealed = set(manifest["unsealed_ids"])
+        proof = list(manifest["consistency"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ArchiveError(f"manifest seal is incomplete: {exc}") from exc
+    skipped = 0
+    for number, row in enumerate(rows, start=1):
+        try:
+            audit_id = int(row["id"])
+            old = int(row["leaf_version"]) == 1
+            if audit_id in sealed:
+                leaf = matching_leaf(
+                    {**row, "ts": datetime.fromisoformat(row["ts"])}, sealed[audit_id]
+                )
+                if leaf is None:
+                    raise ArchiveError(f"line {number} does not match its leaf in the signed root")
+            elif audit_id in unsealed and old:
+                skipped += 1
+            else:
+                raise ArchiveError(f"line {number} is not covered by the signed root")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ArchiveError(f"line {number} cannot be checked: {exc}") from exc
+    root = manifest["root"]
+    if leaves and not verify_consistency(
+        len(leaves), merkle_root(leaves), root["tree_size"], root["root_hash"], proof
+    ):
+        raise ArchiveError("the archived leaves are not part of the signed root")
+    return skipped
+
+
 def verify_archive(
     jsonl_path: str | Path,
     *,
@@ -103,7 +146,7 @@ def verify_archive(
         manifest = json.loads(target.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ArchiveError(f"manifest is not valid JSON: {exc}") from exc
-    if manifest.get("format") != FORMAT:
+    if manifest.get("format") not in (FORMAT, SEALED_FORMAT):
         raise ArchiveError(f"unknown archive format: {manifest.get('format')!r}")
     if manifest.get("file") != path.name:
         raise ArchiveError(
@@ -151,7 +194,16 @@ def verify_archive(
         raise ArchiveError("manifest root tree_size is smaller than the archived rows")
     verifier = verify_root_signature or _verify_root_signature
     verifier(root)
+    content_verified = not rows
+    unsealed = 0
+    if manifest["format"] == SEALED_FORMAT:
+        unsealed = _verify_rows(rows, manifest)
+        content_verified = not unsealed
+    elif any("leaf_version" in row for row in rows):
+        raise ArchiveError(f"rows carry a leaf version but the manifest format is {FORMAT!r}")
     return {
+        "content_verified": content_verified,
+        "unsealed_rows": unsealed,
         "file": str(path),
         "manifest": str(target),
         "line_count": len(rows),

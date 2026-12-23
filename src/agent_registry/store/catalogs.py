@@ -20,6 +20,8 @@ def upsert_tool(
     data_class: str | None = None,
     production: bool | None = None,
     version: str | None = None,
+    untrusted_output: bool | None = None,
+    reversible: bool | None = None,
 ) -> None:
     """Sahip/açıklama her zaman yazılır; onay alanları yalnızca verilirse değişir.
 
@@ -30,8 +32,8 @@ def upsert_tool(
         cur.execute(
             """INSERT INTO tool_catalog
                    (tenant, name, owner, description, schema_hash, required_scopes, server,
-                    kind, data_class, production, version)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    kind, data_class, production, version, untrusted_output, reversible)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (tenant, name) DO UPDATE
                  SET owner = EXCLUDED.owner,
                      description = EXCLUDED.description,
@@ -43,7 +45,11 @@ def upsert_tool(
                      kind = COALESCE(EXCLUDED.kind, tool_catalog.kind),
                      data_class = COALESCE(EXCLUDED.data_class, tool_catalog.data_class),
                      production = COALESCE(EXCLUDED.production, tool_catalog.production),
-                     version = COALESCE(EXCLUDED.version, tool_catalog.version)""",
+                     version = COALESCE(EXCLUDED.version, tool_catalog.version),
+                     untrusted_output = COALESCE(
+                         EXCLUDED.untrusted_output, tool_catalog.untrusted_output
+                     ),
+                     reversible = COALESCE(EXCLUDED.reversible, tool_catalog.reversible)""",
             (
                 tenant,
                 name,
@@ -56,6 +62,8 @@ def upsert_tool(
                 data_class,
                 production,
                 version,
+                untrusted_output,
+                reversible,
             ),
         )
 
@@ -81,7 +89,7 @@ def list_tools(tenant: str | None = None) -> list[dict]:
     """
     columns = (
         "t.name, t.owner, t.description, t.tenant, t.schema_hash, t.required_scopes, t.server, "
-        "t.kind, t.data_class, t.production, t.version"
+        "t.kind, t.data_class, t.production, t.version, t.untrusted_output, t.reversible"
     )
     latest = """LEFT JOIN LATERAL (
                    SELECT o.schema_hash, o.observed_at, o.fingerprint,

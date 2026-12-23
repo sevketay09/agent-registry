@@ -22,7 +22,7 @@ from ..transparency import (
     consistency_proof_from_nodes,
     inclusion_proof_from_nodes,
     leaf_hash,
-    leaf_payload,
+    matching_leaf,
     node_hash,
     root_from_nodes,
     root_payload,
@@ -66,7 +66,7 @@ class _Nodes:
 
 def _snapshot() -> tuple[int, _Nodes]:
     try:
-        size = store.sync_tree(leaf_hash, node_hash)
+        size = store.sync_tree(leaf_hash, node_hash, matching_leaf)
     except TreeDiverged as exc:
         raise RegistryError(
             f"transparency log diverged from audit trail: {exc}",
@@ -101,11 +101,19 @@ def proof(audit_id: int) -> dict:
         raise RegistryError(
             f"audit event {audit_id} does not exist", status=404, code="audit_not_found"
         )
+    stored = nodes.run(lambda get: get(0, index))
+    leaf = matching_leaf(row, stored)
+    if leaf is None:
+        raise RegistryError(
+            f"audit event {audit_id} no longer matches its transparency leaf",
+            status=503,
+            code="transparency_log_diverged",
+        )
     return {
         "audit_id": audit_id,
         "index": index,
-        "leaf": leaf_payload(row),
-        "leaf_hash": leaf_hash(row),
+        "leaf": leaf,
+        "leaf_hash": stored,
         "proof": nodes.run(lambda get: inclusion_proof_from_nodes(size, index, get)),
         **_signed_root(size, nodes),
     }
@@ -135,4 +143,23 @@ def consistency(from_size: int) -> dict:
         "from_root": from_root,
         "proof": proof,
         **_signed_root(size, nodes),
+    }
+
+
+def archive_seal(rows: list[dict], tree_size: int) -> dict:
+    """Arşiv satırlarını imzalı köke bağlayan kanıt: yaprak öneki ve tutarlılık yolu.
+
+    `unsealed_ids`: ağaca hiç girmemiş satırlar (yalnız bu sürümden önce oluşabilirdi).
+    """
+    prefix = store.leaves_upto(max(row["id"] for row in rows), tree_size) if rows else []
+    sealed = {audit_id for audit_id, _ in prefix}
+    proof = (
+        _Nodes().run(lambda get: consistency_proof_from_nodes(tree_size, len(prefix), get))
+        if prefix
+        else []
+    )
+    return {
+        "tree_prefix": [list(leaf) for leaf in prefix],
+        "consistency": proof,
+        "unsealed_ids": [row["id"] for row in rows if row["id"] not in sealed],
     }

@@ -16,19 +16,11 @@ spec:
       labels:
         app: agent-registry
         component: registry
+      {{- with .Values.registry.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
     spec:
-      initContainers:
-        - name: migrate
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["docket"]
-          args: ["init-db"]
-          env:
-            {{- include "agent-registry.registry-env" . | nindent 12 }}
-          volumeMounts:
-            - name: grant-key
-              mountPath: /keys
-              readOnly: true
       containers:
         - name: registry
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
@@ -44,6 +36,12 @@ spec:
             - name: grant-key
               mountPath: /keys
               readOnly: true
+            {{- if .Values.registry.callers.configMap }}
+            - name: callers
+              mountPath: /app/catalogs/callers.yaml
+              subPath: callers.yaml
+              readOnly: true
+            {{- end }}
           startupProbe:
             httpGet:
               path: /healthz
@@ -69,6 +67,14 @@ spec:
             items:
               - key: grant.key
                 path: grant.key
+        {{- with .Values.registry.callers.configMap }}
+        - name: callers
+          configMap:
+            name: {{ . }}
+            items:
+              - key: {{ $.Values.registry.callers.key }}
+                path: callers.yaml
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

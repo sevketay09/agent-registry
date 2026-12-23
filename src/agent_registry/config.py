@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     # isolated. Empty falls back to the manifest signing backend (backward compatible).
     eval_signing_key: str = ""
     eval_signing_key_id: str = "eval"
+    # Ed25519 eval evidence: directory of `<kid>.pub` files. CI holds the private key; the
+    # registry only verifies. When set, HMAC evidence is refused. Unset = HMAC (above).
+    eval_public_keys_dir: str | None = None
     # 1 = mevcut davranış; >1 ise terfi pending açılır ve farklı aktörler onaylar.
     promotion_required_approvals: int = 1
     promotion_approval_ttl_hours: int = 24

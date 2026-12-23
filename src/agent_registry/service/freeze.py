@@ -5,6 +5,7 @@ Kiracı geneli dondurma `name = "*"` olarak yazılır: tek tablo, tek imleç, ek
 """
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from .. import store
 from ..config import get_settings
@@ -248,10 +249,209 @@ def unfreeze_tenant(*, tenant: str, actor: str) -> dict:
     }
 
 
-def revocations(*, since: int = 0, limit: int = 500) -> dict:
+def _scope_label(scope_type: str, scope_value: str | None) -> str:
+    return f"{scope_type} {scope_value}" if scope_value else scope_type
+
+
+def _check_target(tenant: str, name: str) -> None:
+    if name != "*" and not store.get_agent(tenant, name):
+        raise RegistryError(
+            f"{tenant}/{name} is not registered", status=404, code="agent_not_found"
+        )
+
+
+def _scoped_audit(
+    action: str,
+    actor: str,
+    tenant: str,
+    name: str,
+    detail: dict,
+    source_ip: str | None,
+) -> None:
+    store.insert_audit(
+        actor=actor,
+        action=action,
+        object_type="tenant" if name == "*" else "agent",
+        object_id=tenant if name == "*" else f"{tenant}/{name}",
+        detail={"tenant": tenant, **detail},
+        source_ip=source_ip,
+    )
+
+
+def freeze_scope(
+    *,
+    tenant: str,
+    name: str,
+    scope_type: str,
+    scope_value: str | None,
+    reason: str,
+    actor: str,
+    source_ip: str | None = None,
+) -> dict:
+    """Ajanın bir parçasını dondurur (`name="*"`: kiracıdaki bütün ajanlarda).
+
+    `resolve` değişmez: kapsamı çağrı anında SDK/gateway uygular (`?scopes=all`).
+    """
+    if not reason.strip():
+        raise RegistryError("a freeze needs a reason", status=422, code="reason_required")
+    scope: dict[str, Any] = {
+        "tenant": tenant,
+        "name": name,
+        "scope_type": scope_type,
+        "scope_value": scope_value,
+    }
+    with transaction():
+        _check_target(tenant, name)
+        state = store.scoped_freeze_state(**scope)
+        if state and state["frozen"]:
+            raise RegistryError(
+                f"{_scope_label(scope_type, scope_value)} is already frozen for {tenant}/{name}",
+                status=409,
+                code="already_frozen",
+                detail={"since": state["ts"], "reason": state["reason"]},
+            )
+        row = store.record_revocation(**scope, frozen=True, reason=reason, actor=actor)
+        _scoped_audit(
+            "scope.freeze",
+            actor,
+            tenant,
+            name,
+            {"scope_type": scope_type, "scope_value": scope_value, "reason": reason},
+            source_ip,
+        )
+    return {**scope, "frozen": True, "reason": reason, "frozen_at": row["ts"], "cursor": row["id"]}
+
+
+def request_unfreeze_scope(
+    *,
+    tenant: str,
+    name: str,
+    scope_type: str,
+    scope_value: str | None,
+    actor: str,
+    reason: str | None = None,
+    source_ip: str | None = None,
+) -> dict:
+    scope: dict[str, Any] = {"scope_type": scope_type, "scope_value": scope_value}
+    with transaction():
+        _check_target(tenant, name)
+        state = store.scoped_freeze_state(tenant=tenant, name=name, **scope)
+        if not state or not state["frozen"]:
+            raise RegistryError(
+                f"{_scope_label(scope_type, scope_value)} is not frozen for {tenant}/{name}",
+                status=409,
+                code="not_frozen",
+            )
+        now = datetime.now(UTC)
+        row = store.open_scoped_unfreeze_request(tenant, name, scope_type, scope_value)
+        reused = row is not None and row["expires_at"] > now
+        if not reused:
+            ttl = timedelta(minutes=get_settings().unfreeze_request_ttl_minutes)
+            row = store.create_scoped_unfreeze_request(
+                tenant=tenant,
+                agent=name,
+                **scope,
+                requested_by=actor,
+                reason=reason,
+                expires_at=now + ttl,
+            )
+            _scoped_audit(
+                "scope.unfreeze_requested",
+                actor,
+                tenant,
+                name,
+                {**scope, "request_id": row["id"], "reason": reason},
+                source_ip,
+            )
+    assert row is not None
+    return {
+        "status": "pending",
+        "request_id": row["id"],
+        "tenant": tenant,
+        "name": name,
+        **scope,
+        "requested_by": row["requested_by"],
+        "expires_at": row["expires_at"],
+        "reused": reused,
+    }
+
+
+def unfreeze_scope(
+    *, tenant: str, actor: str, request_id: int | None = None, source_ip: str | None = None
+) -> dict:
+    """`:unfreeze` ile aynı iki kişi kuralı: isteyen onaylayamaz."""
+    if request_id is None:
+        raise RegistryError(
+            "unfreezing needs two people: request it with /v1/freezes:request-unfreeze and a "
+            "security approver confirms with /v1/freezes:unfreeze?request_id=…",
+            status=409,
+            code="second_approver_required",
+        )
+    with transaction():
+        request = store.get_scoped_unfreeze_request(request_id)
+        if request is None or request["tenant"] != tenant:
+            raise RegistryError(
+                f"unfreeze request {request_id} does not belong to {tenant}",
+                status=404,
+                code="unfreeze_request_not_found",
+            )
+        if request["status"] != "pending":
+            raise RegistryError(
+                f"unfreeze request is not pending (current: {request['status']})",
+                status=409,
+                code="unfreeze_request_not_pending",
+            )
+        if request["expires_at"] <= datetime.now(UTC):
+            raise RegistryError(
+                "the unfreeze request has expired", status=409, code="unfreeze_request_expired"
+            )
+        if request["requested_by"] == actor:
+            raise RegistryError(
+                "the requester cannot approve their own unfreeze request",
+                status=409,
+                code="self_approval",
+            )
+        name = request["agent"]
+        scope = {"scope_type": request["scope_type"], "scope_value": request["scope_value"]}
+        state = store.scoped_freeze_state(tenant=tenant, name=name, **scope)
+        if not state or not state["frozen"]:
+            raise RegistryError("that scope is not frozen", status=409, code="not_frozen")
+        row = store.record_revocation(
+            tenant=tenant, name=name, frozen=False, reason=None, actor=actor, **scope
+        )
+        store.close_scoped_unfreeze_request(request_id, "approved", approved_by=actor)
+        _scoped_audit(
+            "scope.unfreeze",
+            actor,
+            tenant,
+            name,
+            {
+                **scope,
+                "reason": state["reason"],
+                "request_id": request_id,
+                "requested_by": request["requested_by"],
+            },
+            source_ip,
+        )
+    return {
+        "frozen": False,
+        "tenant": tenant,
+        "name": name,
+        **scope,
+        "unfrozen_at": row["ts"],
+        "cursor": row["id"],
+        "request_id": request_id,
+        "approved_by": actor,
+        "requested_by": request["requested_by"],
+    }
+
+
+def revocations(*, since: int = 0, limit: int = 500, all_scopes: bool = False) -> dict:
     """İmleçten sonraki olaylar: koşan bir ajan `since`i kendi gördüğü yerde tutar."""
-    changes = store.revocations_since(since, limit=limit)
-    return {"cursor": store.max_revocation_id(), "changes": changes}
+    # Önce baş, sonra satırlar: arada yazılan olay imlecin gerisinde kalıp atlanmasın.
+    head = store.max_revocation_id()
+    changes = store.revocations_since(since, limit=limit, upto=head, all_scopes=all_scopes)
+    return {"cursor": head, "changes": changes}
 
 
 def frozen_agents(*, tenant: str | None = None) -> dict:

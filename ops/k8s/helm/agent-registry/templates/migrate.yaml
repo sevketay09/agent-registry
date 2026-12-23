@@ -1,0 +1,45 @@
+# Schema migration. With the bundled Postgres the database does not exist before the first install,
+# so the hook runs after it; with an external database it runs before anything is created.
+# Upgrades always migrate before the new pods roll (migrations are additive).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-registry-migrate
+  labels:
+    app: agent-registry
+    component: migrate
+  annotations:
+    helm.sh/hook: {{ if .Values.postgres.enabled }}post-install{{ else }}pre-install{{ end }},pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: {{ .Values.migration.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migration.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        app: agent-registry
+        component: migrate
+    spec:
+      # OnFailure: a database that is still starting is retried in place.
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["docket"]
+          args: ["init-db"]
+          env:
+            {{- include "agent-registry.registry-env" . | nindent 12 }}
+          volumeMounts:
+            - name: grant-key
+              mountPath: /keys
+              readOnly: true
+          resources:
+            {{- toYaml .Values.registry.resources | nindent 12 }}
+      volumes:
+        - name: grant-key
+          secret:
+            secretName: {{ .Values.existingSecret }}
+            items:
+              - key: grant.key
+                path: grant.key

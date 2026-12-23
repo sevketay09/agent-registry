@@ -28,8 +28,24 @@ registry:
     limits:
       memory: 512Mi
   # Extra env entries (name/value or valueFrom), appended to both the migration
-  # init container and the server. Useful for REGISTRY_WEBHOOK_KEY, SIGNING_BACKEND=cosign, etc.
+  # Job and the server. Useful for REGISTRY_WEBHOOK_KEY, SIGNING_BACKEND=cosign, etc.
   extraEnv: []
+  podAnnotations: {}
+  # Off by default: with one replica, minAvailable: 1 blocks node drains. Use with replicas >= 2.
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: 1
+  # Name of an existing ConfigMap whose `key` replaces the image's catalogs/callers.yaml (the
+  # callers a manifest may name). Mounted with subPath: restart the pods after changing it, for
+  # example with a checksum in podAnnotations.
+  callers:
+    configMap: ""
+    key: callers.yaml
+
+# The schema migration runs as a Helm hook Job before upgrades.
+migration:
+  backoffLimit: 10
+  activeDeadlineSeconds: 600
 
 admission:
   replicas: 1

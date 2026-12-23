@@ -6,6 +6,24 @@ pinned to.
 
 ## Unreleased
 
+- Freeze scopes: `POST /v1/freezes` freezes one tool, one model or all writes (of one agent or of
+  `*` in a tenant); lifting takes two people. `GET /v1/revocations` returns these rows only with
+  `?scopes=all`, so older clients are not affected and do not enforce them (migration 031).
+  Upgrade every replica before the first scoped freeze: an older server lists them as agent freezes,
+  and an older server lists a scoped lift as an agent unfreeze.
+- Policy export: `package=qualified` for Rego, `GET /v1/policy-bundle`, catalogue fields
+  `untrusted_output` and `reversible` (migration 032), policy rule
+  `reversible_write_without_approval_envs` (off by default).
+- Eval evidence can be verified with Ed25519 public keys (`EVAL_PUBLIC_KEYS_DIR`); HMAC stays the
+  default. `docket gate` now uses the same eval verifier as the server.
+- Audit `detail` is part of the transparency leaf of new rows (migration 033); old rows and roots
+  are unchanged, and a tree built by 0.8.0–0.10.2 no longer reports `transparency_log_diverged`.
+  `archive-audit` writes format `/2`, which `verify-archive` checks row by row against the signed
+  root; `/1` archives still verify. Proof for a row that no longer matches its leaf is a 503.
+- Needs the sibling `docket-sdk` with `jsonschema` (`uv.lock` refreshed): manifests may carry
+  `input_schema` and `limits`, typed in the TypeScript client too.
+- Helm chart 0.3.0: migrations run as a hook Job instead of an init container; optional
+  PodDisruptionBudget, pod annotations and callers catalogue ConfigMap.
 - `attest` accepts `outcome=paused` (a run waiting for an approval) and an optional `attempt` part
   number: parts share the `run_id`, costs add up, and reports count them as one run (migration 030).
 - `resolve?version=` issues a grant for an earlier published version. Blocked, retired, withdrawn

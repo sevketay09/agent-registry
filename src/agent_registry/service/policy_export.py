@@ -50,8 +50,23 @@ def _rego_string(value: str) -> str:
     return _cedar_string(value)
 
 
+def _rego_package(agent: str, tenant: str | None, version: str) -> str:
+    """`tenant` verilirse paket kiracıyı ve sürümü de taşır. Parçalar tırnaklı yazılır:
+    karakter değiştirme yok, o yüzden iki farklı ad aynı pakete düşemez."""
+    if tenant is None:
+        return f"docket.{_ident(agent)}"
+    parts = "".join(f'["{_rego_string(part)}"]' for part in (tenant, agent, version))
+    return f"docket.by_version{parts}"
+
+
 def _deny_all(
-    fmt: str, reason: str, *, agent: str, version: str, prefix: str = "is not in force"
+    fmt: str,
+    reason: str,
+    *,
+    agent: str,
+    version: str,
+    prefix: str = "is not in force",
+    package_tenant: str | None = None,
 ) -> str:
     """Hiçbir şeye izin vermeyen politika; sebebi yorumda (yürürlükte değil ya da kural yok)."""
     if fmt == "cedar":
@@ -61,7 +76,7 @@ def _deny_all(
             "forbid (principal, action, resource);\n"
         )
     return (
-        f"package docket.{_ident(agent)}\n\n"
+        f"package {_rego_package(agent, package_tenant, version)}\n\n"
         f"# {agent}@{version} {prefix} — {reason}\n"
         "default allow := false\n"
     )
@@ -81,6 +96,7 @@ def rules_plan(
     criticality: str | None,
     pilot_groups: list[str] | None,
     batch_limit: int,
+    skip_reversible_writes: bool = False,
 ) -> dict:
     """Yedi kuralın hangi araçlara dokunduğunu tek yerde hesaplar; Cedar ve Rego aynı planı okur.
 
@@ -92,8 +108,13 @@ def rules_plan(
     write = sorted(name for name in tools if kinds.get(name) == "write")
     write_or_egress = sorted(name for name in tools if kinds.get(name) in ("write", "egress"))
     level2 = criticality in WRITE_APPROVAL_CRITICALITIES
+    skipped: list[str] = []
+    if skip_reversible_writes:
+        reversible = {t["name"] for t in tool_meta if t.get("reversible") is True}
+        skipped = [name for name in write if name in reversible]
     return {
-        "tainted": write_or_egress,
+        "tainted": [name for name in write_or_egress if name not in skipped],
+        "reversible_skipped": skipped,
         "level2_write": write if level2 else [],
         "bulk": list(tools),
         "pilot_groups": sorted(pilot_groups) if pilot_groups else [],
@@ -171,10 +192,11 @@ def _rego(
     env: str,
     plan: dict,
     notes: list[str],
+    package: str,
 ) -> str:
     tool_set = ", ".join(f'"{_rego_string(tool)}"' for tool in sorted(tools)) or None
     scope_set = ", ".join(f'"{_rego_string(scope)}"' for scope in sorted(scopes)) or None
-    lines = [f"package docket.{_ident(agent)}", ""]
+    lines = [f"package {package}", ""]
     lines += [f"# {note}" for note in notes]
     lines += [
         f"# {agent}@{version} — generated from the manifest, do not edit by hand.",
@@ -280,8 +302,19 @@ def _tool_metadata(tenant: str, tools: list[str]) -> dict[str, dict]:
             "kind": entry.get("kind"),
             "data_class": entry.get("data_class"),
             "production": entry.get("production"),
+            "reversible": entry.get("reversible"),
         }
     return out
+
+
+def _reversible_writes_skip(tenant: str, env: str) -> bool:
+    """Ortam bu ayarı yazan **her** politikada varsa; hiç yazan yoksa onay gerekli."""
+    lists = [
+        p["rules"]["reversible_write_without_approval_envs"]
+        for p in store.list_policies(tenant)
+        if "reversible_write_without_approval_envs" in p["rules"]
+    ]
+    return bool(lists) and all(env in envs for envs in lists)
 
 
 def policy_for(
@@ -296,6 +329,7 @@ def policy_for(
     gateway_arn: str | None = None,
     target_name: str = "mcp",
     batch_limit: int = DEFAULT_BATCH_RECORD_LIMIT,
+    qualified_package: bool = False,
 ) -> dict:
     if target not in TARGETS:
         raise RegistryError(
@@ -321,6 +355,12 @@ def policy_for(
             status=422,
             code="unknown_policy_format",
         )
+    if qualified_package and fmt != "rego":
+        raise RegistryError(
+            "only Rego has packages; ask for format=rego",
+            status=422,
+            code="unsupported_policy_package",
+        )
     if batch_limit < 1:
         raise RegistryError(
             "batch_limit must be a positive integer", status=422, code="invalid_batch_limit"
@@ -343,6 +383,8 @@ def policy_for(
         row["id"], env, region
     )
     manifest = row["manifest_json"] or {}
+    package_tenant = tenant if qualified_package else None
+    package = _rego_package(agent, package_tenant, version) if qualified_package else None
 
     if not in_force:
         reason = (
@@ -350,7 +392,7 @@ def policy_for(
             if row["state"] != "active"
             else f"no active deployment in {env}"
         )
-        text = _deny_all(fmt, reason, agent=agent, version=version)
+        text = _deny_all(fmt, reason, agent=agent, version=version, package_tenant=package_tenant)
     else:
         tenant_scope = manifest.get("tenant") or tenant
         tools = sorted(manifest.get("tools") or [])
@@ -371,9 +413,19 @@ def policy_for(
                     agent=agent,
                     version=version,
                     prefix="permits nothing in sandbox",
+                    package_tenant=package_tenant,
                 )
                 return _policy_response(
-                    fmt, target, agent, version, tenant, env, True, row["manifest_hash"], text
+                    fmt,
+                    target,
+                    agent,
+                    version,
+                    tenant,
+                    env,
+                    True,
+                    row["manifest_hash"],
+                    text,
+                    package,
                 )
         if target == "agentcore":
             assert gateway_arn is not None  # yukarıda doğrulandı
@@ -386,12 +438,21 @@ def policy_for(
                 (record or {}).get("criticality"),
                 manifest.get("pilot_groups"),
                 batch_limit,
+                _reversible_writes_skip(tenant, env),
             )
-            builder = _cedar if fmt == "cedar" else _rego
-            text = builder(agent, version, tenant_scope, tools, scopes, env, plan, notes)
+            if plan["reversible_skipped"]:
+                notes.append(
+                    f"rule 3: reversible writes need no approval in {env}: "
+                    f"{plan['reversible_skipped']}"
+                )
+            args = (agent, version, tenant_scope, tools, scopes, env, plan, notes)
+            if fmt == "cedar":
+                text = _cedar(*args)
+            else:
+                text = _rego(*args, _rego_package(agent, package_tenant, version))
 
     return _policy_response(
-        fmt, target, agent, version, tenant, env, in_force, row["manifest_hash"], text
+        fmt, target, agent, version, tenant, env, in_force, row["manifest_hash"], text, package
     )
 
 
@@ -405,8 +466,10 @@ def _policy_response(
     in_force: bool,
     manifest_hash: str | None,
     text: str,
+    package: str | None,
 ) -> dict:
     return {
+        **({"package": f"{package}"} if package else {}),
         "format": fmt,
         "target": target,
         "agent": agent,
@@ -417,4 +480,48 @@ def _policy_response(
         "manifest_hash": manifest_hash,
         "policy": text,
         "policy_hash": "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest(),
+    }
+
+
+def policy_bundle(
+    *,
+    tenant: str | None,
+    env: str,
+    region: str | None = None,
+    fmt: str = "cedar",
+    batch_limit: int = DEFAULT_BATCH_RECORD_LIMIT,
+) -> dict:
+    """Ortamda yürürlükteki her sürümün politikası (aktif, canary ve boşaltılan)."""
+    if fmt not in FORMATS:
+        raise RegistryError(
+            f"unknown policy format {fmt!r}; expected one of {', '.join(FORMATS)}",
+            status=422,
+            code="unknown_policy_format",
+        )
+    policies = [
+        policy_for(
+            row["tenant"],
+            row["agent"],
+            row["version"],
+            env=env,
+            fmt=fmt,
+            region=region,
+            batch_limit=batch_limit,
+            qualified_package=fmt == "rego",
+        )
+        for row in store.live_versions(env, tenant=tenant, region=region)
+    ]
+    digest = hashlib.sha256(
+        "\n".join(
+            f"{p['tenant']}/{p['agent']}@{p['version']}:{p['policy_hash']}" for p in policies
+        ).encode("utf-8")
+    ).hexdigest()
+    return {
+        "env": env,
+        "region": region,
+        "tenant": tenant,
+        "format": fmt,
+        "count": len(policies),
+        "bundle_hash": "sha256:" + digest,
+        "policies": policies,
     }

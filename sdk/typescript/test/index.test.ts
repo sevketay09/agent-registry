@@ -119,3 +119,87 @@ test("rejects a manifest for another agent", () => {
 
   assert.throws(() => verifyEnvelope(payload, KEY, expected), /identity/);
 });
+
+// Same manifest and hash as agent-registry-sdk/tests/test_run_contract.py.
+const RUN_CONTRACT_HASH = "sha256:bdf05c2c31c7de249834d337f8f7cd29fe4e8cbae732a66677e46ae9c2ef8684";
+
+test("input_schema and limits are hashed as on the Python side", () => {
+  const model = {
+    "agent": "claim-triage",
+    "version": "2.3.1",
+    "owner": "hasar-operasyon",
+    "tenant": "denizbank",
+    "purpose": "Hasar ihbarını branşa ve uzmanlığa yönlendirir",
+    "model_policy": {
+      "primary": "small-classifier",
+      "budget_usd_per_task": 0.25,
+      "max_latency_p95_ms": 1500
+    },
+    "tools": [
+      "policy_lookup",
+      "claim_read",
+      "branch_assign"
+    ],
+    "data_scopes": [
+      "claims:read",
+      "branches:read",
+      "branches:write"
+    ],
+    "evals": {
+      "suite": "triage",
+      "min_success_rate": 0.9,
+      "must_pass": [
+        "regression-core"
+      ]
+    },
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "ticket"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ticket": {
+          "type": "string",
+          "pattern": "^T-[0-9]+$",
+          "description": "bilet numarası"
+        },
+        "amount": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tag"
+          },
+          "maxItems": 5
+        }
+      },
+      "$defs": {
+        "tag": {
+          "enum": [
+            "a",
+            "b",
+            null
+          ]
+        }
+      }
+    },
+    "limits": {
+      "max_seconds": 120,
+      "max_steps": 10
+    },
+    "sla": {
+      "availability": 99.5,
+      "fallback": "queue-for-human"
+    }
+  };
+
+  assert.equal(manifestHash(model), RUN_CONTRACT_HASH);
+  assert.equal(manifestHash({ ...model, input_schema: null, limits: undefined }) === RUN_CONTRACT_HASH, false);
+  assert.equal(
+    manifestHash({ ...model, limits: { ...model.limits, max_steps: 11 } }) === RUN_CONTRACT_HASH,
+    false,
+  );
+});

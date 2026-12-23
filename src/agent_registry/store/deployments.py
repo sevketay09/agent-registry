@@ -78,6 +78,26 @@ def is_live(version_id: int, env: str, region: str | None = None) -> bool:
         return cur.fetchone() is not None
 
 
+def live_versions(env: str, *, tenant: str | None = None, region: str | None = None) -> list[dict]:
+    """Ortamda çalışan sürümler; `is_live` ile aynı ölçüt."""
+    sql = """SELECT DISTINCT a.tenant, a.name AS agent, v.semver AS version
+               FROM deployment d
+               JOIN agent_version v ON v.id = d.version_id
+               JOIN agent a ON a.id = d.agent_id
+              WHERE d.env = %s AND d.status IN ('active', 'canary', 'draining')
+                AND v.state NOT IN ('retired', 'blocked') AND a.retired_at IS NULL"""
+    params: list[Any] = [env]
+    if tenant:
+        sql += " AND a.tenant = %s"
+        params.append(tenant)
+    if region:
+        sql += " AND d.region = %s"
+        params.append(region)
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(sql + " ORDER BY a.tenant, a.name, v.semver", params)
+        return cur.fetchall()
+
+
 def get_canary_deployment(agent_id: int, env: str, region: str) -> dict | None:
     with connection() as conn, conn.cursor() as cur:
         cur.execute(

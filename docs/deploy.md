@@ -149,9 +149,12 @@ team produce `scope_conflict` failures.
 The chart lives at `ops/k8s/helm/agent-registry` (`helm lint` clean, chart `appVersion` is checked
 against `pyproject.toml` by the test suite). It deploys:
 
-- **registry** — Deployment + Service (`<release>-registry:8100`); an `initContainer` runs
-  `docket init-db` before every start, so a fresh database is migrated automatically; probes use
-  `/healthz` (startup/liveness) and `/readyz` (readiness).
+- **registry** — Deployment + Service (`<release>-registry:8100`); probes use `/healthz`
+  (startup/liveness) and `/readyz` (readiness, database reachability).
+- **migration** — Job `<release>-registry-migrate` runs `docket init-db` as a Helm hook: before every
+  upgrade, and on first install before the release (`pre-install`) with an external database, or
+  right after it (`post-install`) with the bundled Postgres. In the second case API calls can fail
+  for the seconds until the Job finishes.
 - **admission** — Deployment + Service (`<release>-admission:8443`, HTTPS); runs
   `uvicorn agent_registry.admission:app` with a serving certificate.
 - **TLS** — by default the chart generates a CA and serving certificate into
@@ -207,7 +210,7 @@ kubectl -n docket rollout status deploy/docket-registry --timeout=180s
 kubectl -n docket rollout status deploy/docket-admission --timeout=180s
 kubectl -n docket get pods
 
-kubectl -n docket logs deploy/docket-registry -c migrate   # schema applied
+kubectl -n docket logs job/docket-registry-migrate   # schema applied
 kubectl -n docket exec deploy/docket-registry -- docket doctor   # RESULT: OK
 
 kubectl -n docket port-forward svc/docket-registry 8100:8100
@@ -340,7 +343,11 @@ Operational notes:
 | `registry.databaseUrl` | `""` | plain URL, throwaway use only |
 | `registry.databaseUrlSecret` | `""` | Secret name with the DSN (`database-url` key by default) |
 | `registry.databaseUrlSecretKey` | `database-url` | |
-| `registry.extraEnv` | `[]` | appended to migration initContainer and server |
+| `registry.extraEnv` | `[]` | appended to the migration Job and the server |
+| `registry.podAnnotations` | `{}` | e.g. a checksum that rolls the pods |
+| `registry.podDisruptionBudget.{enabled,minAvailable}` | `false` / `1` | use with `replicas` ≥ 2 |
+| `registry.callers.{configMap,key}` | `""` / `callers.yaml` | existing ConfigMap mounted as `catalogs/callers.yaml`; restart pods after a change |
+| `migration.{backoffLimit,activeDeadlineSeconds}` | `10` / `600` | migration Job |
 | `admission.replicas` | `1` | use ≥2 for `failurePolicy: Fail` production |
 | `admission.port` | `8443` | TLS-only |
 | `admission.failurePolicy` | `Fail` | |
@@ -364,7 +371,8 @@ kubectl -n docket rollout status deploy/docket-registry --timeout=180s
 kubectl -n docket exec deploy/docket-registry -- docket doctor
 ```
 
-- Migrations: the `migrate` initContainer runs `docket init-db` on every pod start. Migration files
+- Migrations: the `docket-registry-migrate` hook Job runs `docket init-db` before the new pods
+  roll; if it fails, `helm upgrade` fails and the old pods stay. Migration files
   are append-only and checksummed; an edited migration is refused. Take a dump before upgrades
   ([Operations](operations.md)).
 - Secret rotation: update `agent-registry`, then

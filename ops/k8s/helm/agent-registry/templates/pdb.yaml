@@ -1,0 +1,15 @@
+{{- if .Values.registry.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}-registry
+  labels:
+    app: agent-registry
+    component: registry
+spec:
+  minAvailable: {{ .Values.registry.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      app: agent-registry
+      component: registry
+{{- end }}
